@@ -1,0 +1,4 @@
+/treetop
+/dist/
+*.gif
+!docs/*.gif
