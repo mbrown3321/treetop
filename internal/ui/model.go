@@ -33,13 +33,14 @@ type confirm struct {
 
 // Model is the root Bubble Tea model.
 type Model struct {
-	dir    string
-	repo   *git.Repo
-	err    error
-	prs    map[string]gh.PR
-	prErr  error
-	prBusy bool
-	busy   string // label of a running git operation
+	dir     string
+	repo    *git.Repo
+	err     error
+	prs     map[string]gh.PR
+	prErr   error
+	prBusy  bool
+	listPRs func(dir string) (map[string]gh.PR, error) // nil when gh is unavailable
+	busy    string                                     // label of a running git operation
 
 	rows   []git.Row // rows after filtering
 	cursor int
@@ -60,8 +61,18 @@ type Model struct {
 	Chosen string
 }
 
-// New builds a model for the repository containing dir.
+// New builds a model for the repository containing dir, with PR status from
+// the gh CLI when it is installed.
 func New(dir string) Model {
+	var list func(string) (map[string]gh.PR, error)
+	if gh.Available() {
+		list = gh.List
+	}
+	return newModel(dir, list)
+}
+
+// newModel builds a model that gets PRs from listPRs; nil means no PR status.
+func newModel(dir string, listPRs func(string) (map[string]gh.PR, error)) Model {
 	f := textinput.New()
 	f.Prompt = "/ "
 	f.Placeholder = "filter branches"
@@ -69,7 +80,7 @@ func New(dir string) Model {
 	in.Prompt = "branch › "
 	in.Placeholder = "feat/my-idea"
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(cyanStyle))
-	return Model{dir: dir, filter: f, input: in, spin: sp, prBusy: gh.Available()}
+	return Model{dir: dir, filter: f, input: in, spin: sp, listPRs: listPRs, prBusy: listPRs != nil}
 }
 
 type loadedMsg struct {
@@ -96,11 +107,12 @@ func (m Model) load() tea.Cmd {
 }
 
 func (m Model) loadPRs() tea.Cmd {
-	if !gh.Available() {
+	if m.listPRs == nil {
 		return nil
 	}
+	list, dir := m.listPRs, m.dir
 	return func() tea.Msg {
-		prs, err := gh.List(m.dir)
+		prs, err := list(dir)
 		return prMsg{prs, err}
 	}
 }
@@ -283,7 +295,7 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.filter.Focus()
 	case "r":
 		m.setStatus("refreshed", false)
-		m.prBusy = gh.Available()
+		m.prBusy = m.listPRs != nil
 		return m, tea.Batch(m.load(), m.loadPRs())
 	case "f":
 		if m.repo == nil {
@@ -291,7 +303,7 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.busy = "fetching"
 		root := m.repo.Root
-		m.prBusy = gh.Available()
+		m.prBusy = m.listPRs != nil
 		return m, tea.Batch(func() tea.Msg {
 			err := git.Fetch(root)
 			return doneMsg{ok: "fetched all remotes", err: err, refresh: true}

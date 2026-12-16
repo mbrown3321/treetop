@@ -2,9 +2,12 @@ package git
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/mbrown3321/treetop/internal/testrepo"
 )
 
 func TestParseTrack(t *testing.T) {
@@ -27,27 +30,20 @@ func TestParseTrack(t *testing.T) {
 	}
 }
 
+func TestMain(m *testing.M) { testrepo.Main(m) }
+
 func TestLoad(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	main := filepath.Join(dir, "repo")
-	sh := func(wd string, args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = wd
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
-			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	sh(dir, "init", "-q", "-b", "main", main)
-	sh(main, "commit", "-q", "--allow-empty", "-m", "first")
-	sh(main, "branch", "merged")
-	sh(main, "switch", "-q", "-c", "feature")
-	sh(main, "commit", "-q", "--allow-empty", "-m", "feature work")
-	sh(main, "switch", "-q", "main")
+	testrepo.Git(t, dir, "init", "-q", "-b", "main", main)
+	testrepo.Commit(t, main, "first", 2*time.Hour)
+	testrepo.Git(t, main, "branch", "merged")
+	testrepo.Git(t, main, "switch", "-q", "-c", "feature")
+	testrepo.Commit(t, main, "feature work", time.Hour)
+	testrepo.Git(t, main, "switch", "-q", "main")
 	wt := filepath.Join(dir, "repo-feature")
-	sh(main, "worktree", "add", "-q", wt, "feature")
+	testrepo.Git(t, main, "worktree", "add", "-q", wt, "feature")
 	if err := os.WriteFile(filepath.Join(wt, "x.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +70,21 @@ func TestLoad(t *testing.T) {
 	}
 	if got := repo.NewWorktreePath("feat/x"); filepath.Base(got) != "repo-feat-x" {
 		t.Errorf("NewWorktreePath = %q", got)
+	}
+}
+
+// Not parallel: it changes the locale for the whole process.
+func TestRunIgnoresLocale(t *testing.T) {
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	t.Setenv("LANGUAGE", "de")
+	dir := filepath.Join(t.TempDir(), "repo")
+	testrepo.Git(t, filepath.Dir(dir), "init", "-q", "-b", "main", dir)
+	testrepo.Commit(t, dir, "first", time.Hour)
+	testrepo.Git(t, dir, "switch", "-q", "-c", "side")
+	testrepo.Commit(t, dir, "side work", 0)
+	testrepo.Git(t, dir, "switch", "-q", "main")
+	err := DeleteBranch(dir, "side", false)
+	if err == nil || !strings.Contains(err.Error(), "not fully merged") {
+		t.Errorf("err = %v, want git's English \"not fully merged\"", err)
 	}
 }

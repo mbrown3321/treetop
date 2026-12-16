@@ -73,7 +73,7 @@ func (m Model) viewHeader() string {
 		right = m.spin.View() + " " + m.busy
 	case m.prBusy:
 		right = m.spin.View() + dimStyle.Render(" loading PRs")
-	case !gh.Available():
+	case m.listPRs == nil:
 		right = dimStyle.Render("gh not found: no PR status")
 	case m.prErr != nil:
 		right = dimStyle.Render("PRs unavailable")
