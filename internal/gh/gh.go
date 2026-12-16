@@ -30,18 +30,21 @@ type PR struct {
 }
 
 type rawPR struct {
-	Number            int    `json:"number"`
-	State             string `json:"state"`
-	IsDraft           bool   `json:"isDraft"`
-	Title             string `json:"title"`
-	URL               string `json:"url"`
-	HeadRefName       string `json:"headRefName"`
-	IsCrossRepository bool   `json:"isCrossRepository"`
-	StatusCheckRollup []struct {
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		State      string `json:"state"`
-	} `json:"statusCheckRollup"`
+	Number            int     `json:"number"`
+	State             string  `json:"state"`
+	IsDraft           bool    `json:"isDraft"`
+	Title             string  `json:"title"`
+	URL               string  `json:"url"`
+	HeadRefName       string  `json:"headRefName"`
+	IsCrossRepository bool    `json:"isCrossRepository"`
+	StatusCheckRollup []check `json:"statusCheckRollup"`
+}
+
+// check is one entry of statusCheckRollup: a CheckRun (conclusion, empty
+// until it completes) or a StatusContext (state).
+type check struct {
+	Conclusion string `json:"conclusion"`
+	State      string `json:"state"`
 }
 
 // Available reports whether the gh binary is on PATH.
@@ -68,9 +71,14 @@ func List(dir string) (map[string]PR, error) {
 		}
 		return nil, fmt.Errorf("%s", msg)
 	}
+	return parse(out.Bytes())
+}
+
+// parse turns `gh pr list --json` output into the PR to show per head branch.
+func parse(data []byte) (map[string]PR, error) {
 	var raw []rawPR
-	if err := json.Unmarshal(out.Bytes(), &raw); err != nil {
-		return nil, err
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("parsing gh pr list output: %w", err)
 	}
 	res := map[string]PR{}
 	for _, r := range raw { // gh returns newest first
@@ -84,33 +92,44 @@ func List(dir string) (map[string]PR, error) {
 		}
 		res[r.HeadRefName] = PR{
 			Number: r.Number, State: r.State, Draft: r.IsDraft,
-			Title: r.Title, URL: r.URL, Checks: rollup(r),
+			Title: r.Title, URL: r.URL, Checks: rollup(r.StatusCheckRollup),
 		}
 	}
 	return res, nil
 }
 
-func rollup(r rawPR) Checks {
-	if len(r.StatusCheckRollup) == 0 {
+// rollup summarises checks: any failure fails, else anything unfinished is
+// pending, else they pass.
+func rollup(checks []check) Checks {
+	if len(checks) == 0 {
 		return ChecksNone
 	}
-	pending := false
-	for _, c := range r.StatusCheckRollup {
-		s := strings.ToUpper(c.Conclusion + c.State)
-		switch {
-		case strings.Contains(s, "FAIL"), strings.Contains(s, "ERROR"),
-			strings.Contains(s, "CANCELLED"), strings.Contains(s, "TIMED_OUT"),
-			strings.Contains(s, "ACTION_REQUIRED"):
+	res := ChecksPass
+	for _, c := range checks {
+		switch classify(c) {
+		case ChecksFail:
 			return ChecksFail
-		case c.Conclusion == "" && c.State == "", strings.Contains(s, "PENDING"),
-			strings.Contains(s, "EXPECTED"):
-			pending = true
+		case ChecksPending:
+			res = ChecksPending
 		}
 	}
-	if pending {
-		return ChecksPending
+	return res
+}
+
+func classify(c check) Checks {
+	// A CheckRun has a conclusion once completed; a StatusContext has a state.
+	v := c.Conclusion
+	if v == "" {
+		v = c.State
 	}
-	return ChecksPass
+	switch strings.ToUpper(v) {
+	case "FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
+		return ChecksFail
+	case "", "PENDING", "EXPECTED":
+		return ChecksPending // "" is a CheckRun that is queued or in progress
+	default: // SUCCESS, NEUTRAL, SKIPPED, STALE
+		return ChecksPass
+	}
 }
 
 // OpenInBrowser opens a PR's page with `gh pr view --web`.
