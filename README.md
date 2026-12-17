@@ -61,13 +61,13 @@ quit without choosing, nothing happens.
 | `↑`/`k`, `↓`/`j`, `g`, `G` | move |
 | `/` | filter branches by name (`esc` clears) |
 | `enter` | quit and print the worktree path (see `tt` above) |
-| `e` | open `$VISUAL` / `$EDITOR` in the worktree |
+| `e` | open `$VISUAL` / `$EDITOR` (default `vi`) in the worktree. Like git, treetop runs it through the shell, so arguments work: with `code -w` treetop waits until you close the window, with plain `code` it comes straight back |
 | `n` | new worktree — for an existing branch, or a new branch from the default branch. It goes next to the main worktree as `<repo>-<branch>` |
 | `d` | remove the worktree (asks first; warns when uncommitted changes would be lost) or prune a stale one whose folder is gone |
 | `D` | delete the branch (asks first; an unmerged branch needs a second, explicit yes for `-D`) |
 | `p` | prune branches without a worktree that are merged into the default branch, or whose PR was merged (squash merges included) — shows the list and asks first |
 | `o` | open the branch's pull request in the browser |
-| `r` / `f` | refresh / `git fetch --all --prune` |
+| `r` / `f` | refresh / `git fetch --all --prune`. git can't ask for a password or SSH host key while treetop owns the screen, so a remote that needs one fails with the error in the status line: fetch it once in a shell first |
 | `?` | help · `q` quit |
 
 ### Columns

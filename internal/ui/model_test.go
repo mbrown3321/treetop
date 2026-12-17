@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -129,15 +131,19 @@ var named = map[string]tea.KeyType{
 	"enter": tea.KeyEnter, "esc": tea.KeyEscape, "up": tea.KeyUp, "down": tea.KeyDown,
 }
 
+// key is a key press: a name from `named`, or one rune.
+func key(k string) tea.KeyMsg {
+	if kt, ok := named[k]; ok {
+		return tea.KeyMsg{Type: kt}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+}
+
 // press sends each key as its own message: a name from `named`, or one rune.
 func (h *harness) press(keys ...string) {
 	h.t.Helper()
 	for _, k := range keys {
-		if kt, ok := named[k]; ok {
-			h.send(tea.KeyMsg{Type: kt})
-		} else {
-			h.send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
-		}
+		h.send(key(k))
 	}
 }
 
@@ -562,5 +568,116 @@ func TestEnter(t *testing.T) {
 	h.press("enter")
 	if !h.quit || h.m.Chosen != f.feature {
 		t.Errorf("quit=%v chosen=%q, want %q", h.quit, h.m.Chosen, f.feature)
+	}
+}
+
+// withOrigin gives the fixture's main branch an upstream in a bare origin that
+// is one commit ahead, so main is one behind once fetched.
+func withOrigin(t *testing.T, f fixture) {
+	t.Helper()
+	git := func(args ...string) { t.Helper(); testrepo.Git(t, f.main, args...) }
+	git("init", "-q", "--bare", filepath.Join(f.dir, "origin.git"))
+	git("remote", "add", "origin", filepath.Join(f.dir, "origin.git"))
+	git("push", "-q", "-u", "origin", "main")
+	git("switch", "-q", "--detach")
+	testrepo.Commit(t, f.main, "upstream work", time.Minute)
+	git("push", "-q", "origin", "HEAD:main")
+	git("switch", "-q", "main")
+	git("update-ref", "refs/remotes/origin/main", "main") // the push moved it; only a fetch should
+}
+
+func TestFetch(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	withOrigin(t, f)
+	h := start(t, f.main, nil)
+	if b := h.m.rows[0].Branch; b.Name != "main" || b.Behind != 0 {
+		t.Fatalf("before fetch: %s behind %d", b.Name, b.Behind)
+	}
+
+	// Step by hand to see the spinner before the fetch completes.
+	next, cmd := h.m.Update(key("f"))
+	h.m = next.(Model)
+	if h.m.busy != "fetching" {
+		t.Errorf("busy = %q, want fetching", h.m.busy)
+	}
+	h.wantView("fetching")
+	h.run(cmd)
+
+	h.wantStatus("fetched all remotes", false)
+	if h.m.busy != "" {
+		t.Errorf("still busy: %q", h.m.busy)
+	}
+	if b := h.m.rows[0].Branch; b.Behind != 1 {
+		t.Errorf("after fetch: main behind %d, want 1", b.Behind)
+	}
+	h.wantView("↓1")
+}
+
+func TestFetchError(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	testrepo.Git(t, f.main, "remote", "add", "bad", "../nope.git")
+	h := start(t, f.main, nil)
+	lines := len(strings.Split(h.m.View(), "\n"))
+
+	h.press("f")
+	h.wantStatus("does not appear to be a git repository", true)
+	if !strings.Contains(h.m.status, "\n") {
+		t.Fatalf("want a multi-line git error to check the layout, got %q", h.m.status)
+	}
+	v := h.m.View()
+	if got := len(strings.Split(v, "\n")); got != lines {
+		t.Errorf("view has %d lines after the error, want %d:\n%s", got, lines, v)
+	}
+	h.wantView("does not appear to be a git repository")
+}
+
+func TestOpenPRWithoutPR(t *testing.T) {
+	t.Parallel()
+	dir := newFixture(t).main
+	prs := func(string) (map[string]gh.PR, error) { return maps.Clone(squashedPR), nil }
+	failing := func(string) (map[string]gh.PR, error) { return nil, errors.New("not a GitHub repo") }
+
+	for _, tc := range []struct {
+		name    string
+		listPRs func(string) (map[string]gh.PR, error)
+		loading bool
+		want    string
+	}{
+		{"gh missing", nil, false, "gh not found"},
+		{"gh failed", failing, false, "pull requests unavailable: not a GitHub repo"},
+		{"still loading", prs, true, "still loading pull requests"},
+		{"no PR", prs, false, "no pull request for unmerged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := startWith(t, dir, tc.listPRs)
+			h.m.prBusy = tc.loading
+			h.selectRow("unmerged")
+			h.press("o")
+			h.wantStatus(tc.want, true)
+		})
+	}
+}
+
+func TestEditorDone(t *testing.T) {
+	t.Parallel()
+	notFound := exec.Command("sh", "-c", "treetop-no-such-editor").Run() // exits 127
+	for _, tc := range []struct {
+		name, editor string
+		err          error
+		want         string
+	}{
+		{"not found", "treetop-no-such-editor", notFound, "editor not found: treetop-no-such-editor"},
+		{"failed", "false", errors.New("exit status 1"), "editor false: exit status 1"},
+	} {
+		msg := editorDone(tc.editor)(tc.err).(doneMsg)
+		if msg.err == nil || !strings.Contains(msg.err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.name, msg.err, tc.want)
+		}
+	}
+	if msg := editorDone("vi")(nil).(doneMsg); msg.err != nil || msg.ok != "back from vi" || !msg.refresh {
+		t.Errorf("clean exit: %+v", msg)
 	}
 }

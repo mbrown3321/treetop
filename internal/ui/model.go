@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/mbrown3321/treetop/internal/gh"
 	"github.com/mbrown3321/treetop/internal/git"
+	"github.com/mbrown3321/treetop/internal/proc"
 )
 
 type mode int
@@ -349,19 +351,27 @@ func (m Model) openEditor() (tea.Model, tea.Cmd) {
 		m.setStatus("no worktree to open — press n to create one", true)
 		return m, nil
 	}
-	editor := os.Getenv("VISUAL")
+	editor := strings.TrimSpace(os.Getenv("VISUAL"))
 	if editor == "" {
-		editor = os.Getenv("EDITOR")
+		editor = strings.TrimSpace(os.Getenv("EDITOR"))
 	}
 	if editor == "" {
 		editor = "vi"
 	}
-	parts := strings.Fields(editor)
-	cmd := exec.Command(parts[0], append(parts[1:], ".")...)
-	cmd.Dir = r.WT.Path
-	return m, tea.ExecProcess(cmd, func(err error) tea.Msg {
-		return doneMsg{ok: "back from " + parts[0], err: err, refresh: true}
-	})
+	return m, tea.ExecProcess(proc.Editor(editor, r.WT.Path), editorDone(editor))
+}
+
+// editorDone reports how the editor exited once treetop has the screen back.
+func editorDone(editor string) tea.ExecCallback {
+	return func(err error) tea.Msg {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 127 { // the shell found no such command
+			err = fmt.Errorf("editor not found: %s (set $VISUAL or $EDITOR)", editor)
+		} else if err != nil {
+			err = fmt.Errorf("editor %s: %w", editor, err)
+		}
+		return doneMsg{ok: "back from " + editor, err: err, refresh: true}
+	}
 }
 
 func (m Model) createWorktree(branch string) (tea.Model, tea.Cmd) {
@@ -548,13 +558,31 @@ func (m Model) openPR() (tea.Model, tea.Cmd) {
 	}
 	pr, has := m.prs[r.Name]
 	if !has {
-		m.setStatus("no pull request for "+r.Name, true)
+		msg := "no pull request for " + r.Name
+		if _, why := m.prsMissing(); why != "" {
+			msg = why
+		}
+		m.setStatus(msg, true)
 		return m, nil
 	}
 	dir := m.repo.Root
 	return m, func() tea.Msg {
 		return doneMsg{ok: fmt.Sprintf("opened #%d in browser", pr.Number), err: gh.OpenInBrowser(dir, pr.Number)}
 	}
+}
+
+// prsMissing says why there is no PR status, briefly for the header and in
+// full for the status line; both are empty once PRs have loaded.
+func (m Model) prsMissing() (short, long string) {
+	switch {
+	case m.listPRs == nil:
+		return "gh not found: no PR status", "gh not found: install the GitHub CLI to open pull requests"
+	case m.prBusy:
+		return "loading PRs", "still loading pull requests"
+	case m.prErr != nil:
+		return "PRs unavailable", "pull requests unavailable: " + m.prErr.Error()
+	}
+	return "", ""
 }
 
 // newBranchName is what the new-worktree prompt would create: the typed

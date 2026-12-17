@@ -4,7 +4,6 @@ package git
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mbrown3321/treetop/internal/proc"
 )
 
 // Worktree is one entry of `git worktree list`.
@@ -67,15 +68,11 @@ func Run(dir string, args ...string) (string, error) {
 	cmd.Dir = dir
 	// treetop reacts to some of git's messages (e.g. "not fully merged"), so
 	// keep them in English whatever the user's locale.
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	proc.NoPrompt(cmd, "LC_ALL=C")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(errb.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", fmt.Errorf("git %s: %s", args[0], msg)
+		return "", fmt.Errorf("git %s: %s", args[0], proc.Message(errb.Bytes(), err))
 	}
 	return strings.TrimRight(out.String(), "\n"), nil
 }

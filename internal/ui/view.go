@@ -12,6 +12,7 @@ import (
 
 	"github.com/mbrown3321/treetop/internal/gh"
 	"github.com/mbrown3321/treetop/internal/git"
+	"github.com/mbrown3321/treetop/internal/proc"
 )
 
 const detailHeight = 4
@@ -71,14 +72,15 @@ func (m Model) viewHeader() string {
 	switch {
 	case m.busy != "":
 		right = m.spin.View() + " " + m.busy
-	case m.prBusy:
-		right = m.spin.View() + dimStyle.Render(" loading PRs")
-	case m.listPRs == nil:
-		right = dimStyle.Render("gh not found: no PR status")
-	case m.prErr != nil:
-		right = dimStyle.Render("PRs unavailable")
 	default:
-		right = greenStyle.Render("●") + dimStyle.Render(" gh")
+		switch short, _ := m.prsMissing(); {
+		case m.prBusy:
+			right = m.spin.View() + dimStyle.Render(" "+short)
+		case short != "":
+			right = dimStyle.Render(short)
+		default:
+			right = greenStyle.Render("●") + dimStyle.Render(" gh")
+		}
 	}
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
@@ -361,10 +363,13 @@ func (m Model) viewFooter() string {
 		return keyStyle.Render("y") + dimStyle.Render(" confirm · any other key cancels")
 	}
 	if m.status != "" {
+		// git errors span several lines; keep the status to one so the
+		// layout holds.
+		s := runewidth.Truncate(proc.OneLine(m.status), max(m.width-2, 1), "…")
 		if m.isErr {
-			return errStyle.Render("✗ ") + m.status
+			return errStyle.Render("✗ ") + s
 		}
-		return greenStyle.Render("✓ ") + m.status
+		return greenStyle.Render("✓ ") + s
 	}
 	keys := []string{"↑↓", "move", "/", "filter", "enter", "cd", "e", "edit", "n", "new", "d", "rm wt", "D", "del branch", "p", "prune", "o", "PR", "f", "fetch", "?", "help", "q", "quit"}
 	var parts []string

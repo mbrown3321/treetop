@@ -88,3 +88,17 @@ func TestRunIgnoresLocale(t *testing.T) {
 		t.Errorf("err = %v, want git's English \"not fully merged\"", err)
 	}
 }
+
+// git.Run must go through proc.NoPrompt (tested there) with git's own
+// settings on top.
+func TestRunCannotPrompt(t *testing.T) {
+	t.Parallel()
+	probe := `!echo "prompt=$GIT_TERMINAL_PROMPT lc=$LC_ALL"; if (: </dev/tty) 2>/dev/null; then echo "tty=yes"; else echo "tty=no"; fi`
+	out, err := Run(t.TempDir(), "-c", "alias.probe="+probe, "probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "prompt=0 lc=C\ntty=no" {
+		t.Errorf("git sees %q, want no terminal, prompts off, C locale", out)
+	}
+}

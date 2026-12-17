@@ -4,9 +4,12 @@ package gh
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/mbrown3321/treetop/internal/proc"
 )
 
 // Checks summarises a PR's CI status.
@@ -59,17 +62,11 @@ func List(dir string) (map[string]PR, error) {
 	cmd := exec.Command("gh", "pr", "list", "--state", "all", "--limit", "100",
 		"--json", "number,state,isDraft,title,url,headRefName,isCrossRepository,statusCheckRollup")
 	cmd.Dir = dir
+	proc.NoPrompt(cmd)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(errb.String())
-		if i := strings.IndexByte(msg, '\n'); i > 0 {
-			msg = msg[:i]
-		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("%s", msg)
+		return nil, errors.New(proc.Message(errb.Bytes(), err))
 	}
 	return parse(out.Bytes())
 }
@@ -136,9 +133,11 @@ func classify(c check) Checks {
 func OpenInBrowser(dir string, number int) error {
 	cmd := exec.Command("gh", "pr", "view", fmt.Sprint(number), "--web")
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("gh: %s", strings.TrimSpace(string(out)))
+	proc.NoPrompt(cmd)
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("gh: %s", proc.Message(errb.Bytes(), err))
 	}
 	return nil
 }
