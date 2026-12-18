@@ -2,17 +2,20 @@ package ui
 
 import (
 	"errors"
+	"image/color"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/bubbles/cursor"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mbrown3321/treetop/internal/gh"
 	"github.com/mbrown3321/treetop/internal/testrepo"
@@ -76,9 +79,10 @@ func (f fixture) hasBranch(t *testing.T, name string) bool {
 // harness drives a Model the way the Bubble Tea runtime would, but
 // synchronously: every command runs immediately and its message is fed back.
 type harness struct {
-	t    *testing.T
-	m    Model
-	quit bool
+	t     *testing.T
+	m     Model
+	quit  bool
+	other []tea.Msg // messages for the runtime itself, e.g. terminal queries
 }
 
 // start runs a model on dir as the program would, with prs standing in for gh.
@@ -92,8 +96,11 @@ func startWith(t *testing.T, dir string, listPRs func(string) (map[string]gh.PR,
 	t.Helper()
 	m := newModel(dir, listPRs)
 	// A blinking cursor would hand back a timer command; keep it static.
-	m.filter.Cursor.SetMode(cursor.CursorStatic)
-	m.input.Cursor.SetMode(cursor.CursorStatic)
+	for _, in := range []*textinput.Model{&m.filter, &m.input} {
+		st := in.Styles()
+		st.Cursor.Blink = false
+		in.SetStyles(st)
+	}
 	h := &harness{t: t, m: m}
 	h.send(tea.WindowSizeMsg{Width: 140, Height: 30})
 	h.run(m.Init())
@@ -124,19 +131,22 @@ func (h *harness) run(cmd tea.Cmd) {
 		h.quit = true
 	case loadedMsg, doneMsg, prMsg:
 		h.send(msg)
+	default:
+		h.other = append(h.other, msg)
 	}
 }
 
-var named = map[string]tea.KeyType{
+var named = map[string]rune{
 	"enter": tea.KeyEnter, "esc": tea.KeyEscape, "up": tea.KeyUp, "down": tea.KeyDown,
 }
 
 // key is a key press: a name from `named`, or one rune.
-func key(k string) tea.KeyMsg {
-	if kt, ok := named[k]; ok {
-		return tea.KeyMsg{Type: kt}
+func key(k string) tea.KeyPressMsg {
+	if code, ok := named[k]; ok {
+		return tea.KeyPressMsg{Code: code}
 	}
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+	r := []rune(k)[0]
+	return tea.KeyPressMsg{Code: r, Text: string(r)}
 }
 
 // press sends each key as its own message: a name from `named`, or one rune.
@@ -147,10 +157,12 @@ func (h *harness) press(keys ...string) {
 	}
 }
 
-// typeText sends text as one message, as a fast typist or a paste would.
+// typeText types s one key at a time, as Bubble Tea v2 delivers it.
 func (h *harness) typeText(s string) {
 	h.t.Helper()
-	h.send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)})
+	for _, r := range s {
+		h.send(key(string(r)))
+	}
 }
 
 func (h *harness) names() []string {
@@ -186,9 +198,12 @@ func (h *harness) wantStatus(substr string, isErr bool) {
 	}
 }
 
+// screen is the screen's text without colors.
+func (h *harness) screen() string { return ansi.Strip(h.m.screen()) }
+
 func (h *harness) wantView(substrs ...string) {
 	h.t.Helper()
-	v := h.m.View()
+	v := h.screen()
 	for _, s := range substrs {
 		if !strings.Contains(v, s) {
 			h.t.Errorf("view is missing %q:\n%s", s, v)
@@ -365,7 +380,7 @@ func TestRemoveCleanWorktree(t *testing.T) {
 	h.selectRow("merged")
 	h.press("d")
 	h.wantView("Remove worktree?", "Branch merged is kept")
-	if v := h.m.View(); strings.Contains(v, "discard") || strings.Contains(v, "will be lost") {
+	if v := h.screen(); strings.Contains(v, "discard") || strings.Contains(v, "will be lost") {
 		t.Errorf("a clean worktree's confirmation talks about losing changes:\n%s", v)
 	}
 	h.press("y")
@@ -540,16 +555,53 @@ func TestPrune(t *testing.T) {
 	h.wantStatus("no merged branches to prune", false)
 }
 
-func TestBurstOfKeysIsReplayed(t *testing.T) {
+func TestAltScreen(t *testing.T) {
 	t.Parallel()
 	h := start(t, newFixture(t).main, nil)
-	h.typeText("jj")
-	if got := h.selected(); got != "unmerged" {
-		t.Errorf("after \"jj\" in one message: selected %q, want unmerged", got)
+	if !h.m.View().AltScreen {
+		t.Error("the UI should draw on the alternate screen")
 	}
-	h.typeText("G?") // mode changes mid-burst apply to the rest
-	if h.selected() != "merged" || h.m.mode != modeHelp {
-		t.Errorf("after \"G?\": selected %q mode %v", h.selected(), h.m.mode)
+}
+
+func TestPaste(t *testing.T) {
+	t.Parallel()
+	h := start(t, newFixture(t).main, nil)
+	h.send(tea.PasteMsg{Content: "D"}) // the list ignores pastes: no delete question
+	if h.m.mode != modeList {
+		t.Fatalf("a paste in the list changed mode to %v", h.m.mode)
+	}
+	h.press("/")
+	h.send(tea.PasteMsg{Content: "unmerg"})
+	if got := h.names(); !slices.Equal(got, []string{"unmerged"}) {
+		t.Errorf("after pasting into the filter: rows %v", got)
+	}
+	h.press("esc", "n")
+	h.send(tea.PasteMsg{Content: "feat/pasted"})
+	if got := h.m.newBranchName(); got != "feat/pasted" {
+		t.Errorf("after pasting into the new-worktree prompt: %q", got)
+	}
+}
+
+func TestBackgroundColor(t *testing.T) {
+	t.Parallel()
+	h := start(t, newFixture(t).main, nil)
+	query := reflect.TypeOf(tea.RequestBackgroundColor())
+	if !slices.ContainsFunc(h.other, func(m tea.Msg) bool { return reflect.TypeOf(m) == query }) {
+		t.Errorf("start-up never asked the terminal for its background color: %v", h.other)
+	}
+	h.send(tea.BackgroundColorMsg{Color: color.Black})
+	if want := newStyles(true).green.GetForeground(); h.m.st.green.GetForeground() != want {
+		t.Fatal("dark background: green has the light-background color")
+	}
+	h.send(tea.BackgroundColorMsg{Color: color.White})
+	if want := newStyles(false).green.GetForeground(); h.m.st.green.GetForeground() != want {
+		t.Error("light background: green kept its dark-background color")
+	}
+	if h.m.filter.Styles().Cursor.Blink {
+		t.Error("restyling turned cursor blink back on")
+	}
+	if h.m.spin.Style.GetForeground() != h.m.st.cyan.GetForeground() {
+		t.Error("spinner kept its dark-background color")
 	}
 }
 
@@ -619,14 +671,14 @@ func TestFetchError(t *testing.T) {
 	f := newFixture(t)
 	testrepo.Git(t, f.main, "remote", "add", "bad", "../nope.git")
 	h := start(t, f.main, nil)
-	lines := len(strings.Split(h.m.View(), "\n"))
+	lines := len(strings.Split(h.screen(), "\n"))
 
 	h.press("f")
 	h.wantStatus("does not appear to be a git repository", true)
 	if !strings.Contains(h.m.status, "\n") {
 		t.Fatalf("want a multi-line git error to check the layout, got %q", h.m.status)
 	}
-	v := h.m.View()
+	v := h.screen()
 	if got := len(strings.Split(v, "\n")); got != lines {
 		t.Errorf("view has %d lines after the error, want %d:\n%s", got, lines, v)
 	}
@@ -679,5 +731,15 @@ func TestEditorDone(t *testing.T) {
 	}
 	if msg := editorDone("vi")(nil).(doneMsg); msg.err != nil || msg.ok != "back from vi" || !msg.refresh {
 		t.Errorf("clean exit: %+v", msg)
+	}
+}
+
+func TestDarkBackground(t *testing.T) {
+	for in, want := range map[string]bool{
+		"": true, "15;0": true, "7;8": true, "0;15": false, "0;7": false, "0;default;15": false, "junk": true,
+	} {
+		if got := darkBackground(in); got != want {
+			t.Errorf("darkBackground(%q) = %v, want %v", in, got, want)
+		}
 	}
 }

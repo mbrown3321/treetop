@@ -8,9 +8,9 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/mbrown3321/treetop/internal/gh"
 	"github.com/mbrown3321/treetop/internal/git"
@@ -29,8 +29,13 @@ const (
 
 type confirm struct {
 	title string
-	lines []string
+	lines func(st *styles) []string // styled when drawn, so colors follow the terminal
 	yes   func() tea.Cmd
+}
+
+// plain is confirmation text with no styling.
+func plain(lines ...string) func(*styles) []string {
+	return func(*styles) []string { return lines }
 }
 
 // Model is the root Bubble Tea model.
@@ -55,6 +60,7 @@ type Model struct {
 	input   textinput.Model
 	confirm *confirm
 	spin    spinner.Model
+	st      *styles
 	status  string
 	isErr   bool
 	focus   string // branch to select after the next load
@@ -81,8 +87,44 @@ func newModel(dir string, listPRs func(string) (map[string]gh.PR, error)) Model 
 	in := textinput.New()
 	in.Prompt = "branch › "
 	in.Placeholder = "feat/my-idea"
-	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(cyanStyle))
-	return Model{dir: dir, filter: f, input: in, spin: sp, listPRs: listPRs, prBusy: listPRs != nil}
+	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
+	m := Model{dir: dir, filter: f, input: in, spin: sp, listPRs: listPRs, prBusy: listPRs != nil}
+	// Corrected once the terminal answers the background query; some don't.
+	m.setStyles(darkBackground(os.Getenv("COLORFGBG")))
+	return m
+}
+
+// darkBackground guesses the background from $COLORFGBG ("fg;bg" or
+// "fg;default;bg", ANSI color numbers), as Lip Gloss v1 did. White (7) and
+// bright white (15) are light; anything else, or no value, counts as dark.
+func darkBackground(colorfgbg string) bool {
+	f := strings.Split(colorfgbg, ";")
+	bg := f[len(f)-1]
+	return bg != "7" && bg != "15"
+}
+
+// setStyles picks colors for a dark or light terminal background.
+func (m *Model) setStyles(dark bool) {
+	m.st = newStyles(dark)
+	m.spin.Style = m.st.cyan
+	for _, in := range []*textinput.Model{&m.filter, &m.input} {
+		s := textinput.DefaultStyles(dark)
+		s.Cursor.Blink = in.Styles().Cursor.Blink // a setting, not a color
+		in.SetStyles(s)
+	}
+}
+
+// updateInput hands msg to the text input of the current mode, if any.
+func (m Model) updateInput(msg tea.Msg) (Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch m.mode {
+	case modeFilter:
+		m.filter, cmd = m.filter.Update(msg)
+		m.applyFilter()
+	case modeNew:
+		m.input, cmd = m.input.Update(msg)
+	}
+	return m, cmd
 }
 
 type loadedMsg struct {
@@ -121,7 +163,7 @@ func (m Model) loadPRs() tea.Cmd {
 
 // Init starts loading git state and PR status in parallel.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.load(), m.loadPRs(), m.spin.Tick)
+	return tea.Batch(m.load(), m.loadPRs(), m.spin.Tick, tea.RequestBackgroundColor)
 }
 
 func (m *Model) applyFilter() {
@@ -200,13 +242,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.load()
 		}
 		return m, nil
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		m.setStyles(msg.IsDark())
+		return m, nil
+	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	}
-	return m, nil
+	// Pastes, cursor blinks and the like belong to the focused text input.
+	return m.updateInput(msg)
 }
 
-func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if k.String() == "ctrl+c" {
 		return m, tea.Quit
 	}
@@ -238,10 +284,7 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.handleKey(k)
 		}
-		var cmd tea.Cmd
-		m.filter, cmd = m.filter.Update(k)
-		m.applyFilter()
-		return m, cmd
+		return m.updateInput(k)
 	case modeNew:
 		switch k.String() {
 		case "esc":
@@ -253,23 +296,10 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.input.Blur()
 			return m.createWorktree(m.newBranchName())
 		}
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(k)
-		return m, cmd
+		return m.updateInput(k)
 	}
 
-	// modeList. Bubble Tea v1 delivers keys typed in one burst as a single
-	// multi-rune message; replay them one by one.
-	if k.Type == tea.KeyRunes && len(k.Runes) > 1 && !k.Paste {
-		var model tea.Model = m
-		var cmds []tea.Cmd
-		for _, r := range k.Runes {
-			var cmd tea.Cmd
-			model, cmd = model.(Model).handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
-			cmds = append(cmds, cmd)
-		}
-		return model, tea.Batch(cmds...)
-	}
+	// modeList
 	switch k.String() {
 	case "q", "esc":
 		if k.String() == "esc" && m.filter.Value() != "" {
@@ -418,7 +448,7 @@ func (m Model) askRemoveWorktree() (tea.Model, tea.Cmd) {
 	if r.WT.Prunable {
 		m.confirm = &confirm{
 			title: "Prune stale worktree?",
-			lines: []string{path + " no longer exists.", "Run `git worktree prune` to forget it?"},
+			lines: plain(path+" no longer exists.", "Run `git worktree prune` to forget it?"),
 			yes: func() tea.Cmd {
 				return func() tea.Msg {
 					return doneMsg{ok: "pruned stale worktrees", err: git.PruneWorktrees(root), refresh: true}
@@ -429,11 +459,16 @@ func (m Model) askRemoveWorktree() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	force := r.WT.Dirty > 0
-	lines := []string{path, "Branch " + name + " is kept."}
-	title := "Remove worktree?"
+	title, dirty := "Remove worktree?", r.WT.Dirty
 	if force {
 		title = "Remove worktree AND discard changes?"
-		lines = append(lines, redStyle.Render(fmt.Sprintf("%d uncommitted change(s) will be lost.", r.WT.Dirty)))
+	}
+	lines := func(st *styles) []string {
+		l := []string{path, "Branch " + name + " is kept."}
+		if force {
+			l = append(l, st.red.Render(fmt.Sprintf("%d uncommitted change(s) will be lost.", dirty)))
+		}
+		return l
 	}
 	if r.WT.Locked {
 		m.setStatus("worktree is locked — unlock it with git worktree unlock first", true)
@@ -465,7 +500,7 @@ func (m Model) askDeleteBranch() (tea.Model, tea.Cmd) {
 	root, name := m.repo.Root, r.Name
 	m.confirm = &confirm{
 		title: "Delete branch " + name + "?",
-		lines: []string{"git branch -d " + name},
+		lines: plain("git branch -d " + name),
 		yes:   func() tea.Cmd { return deleteBranchCmd(root, name) },
 	}
 	m.mode = modeConfirm
@@ -480,7 +515,9 @@ func deleteBranchCmd(root, name string) tea.Cmd {
 				err: fmt.Errorf("%s is not fully merged", name),
 				after: &confirm{
 					title: "Force-delete unmerged branch " + name + "?",
-					lines: []string{redStyle.Render("Commits only on this branch will be lost."), "git branch -D " + name},
+					lines: func(st *styles) []string {
+						return []string{st.red.Render("Commits only on this branch will be lost."), "git branch -D " + name}
+					},
 					yes: func() tea.Cmd {
 						return func() tea.Msg {
 							return doneMsg{ok: "deleted " + name, err: git.DeleteBranch(root, name, true), refresh: true}
@@ -516,17 +553,21 @@ func (m Model) askPrune() (tea.Model, tea.Cmd) {
 		m.setStatus("no merged branches to prune", false)
 		return m, nil
 	}
-	lines := []string{"Branches without a worktree, merged into " + m.repo.Default + " or via a merged PR:", ""}
-	for i, c := range cands {
-		if i == 12 {
-			lines = append(lines, dimStyle.Render(fmt.Sprintf("  … and %d more", len(cands)-i)))
-			break
+	def := m.repo.Default
+	lines := func(st *styles) []string {
+		l := []string{"Branches without a worktree, merged into " + def + " or via a merged PR:", ""}
+		for i, c := range cands {
+			if i == 12 {
+				l = append(l, st.dim.Render(fmt.Sprintf("  … and %d more", len(cands)-i)))
+				break
+			}
+			note := ""
+			if c.force {
+				note = st.dim.Render("  (PR merged, -D)")
+			}
+			l = append(l, "  "+c.name+note)
 		}
-		note := ""
-		if c.force {
-			note = dimStyle.Render("  (PR merged, -D)")
-		}
-		lines = append(lines, "  "+c.name+note)
+		return l
 	}
 	root := m.repo.Root
 	m.confirm = &confirm{

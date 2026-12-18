@@ -30,7 +30,7 @@ Worktrees make parallel work easy and cleanup hard: branches pile up, worktrees 
 ## Testing against repositories
 
 - Never run treetop's actions against the user's real repositories without asking. Build a throwaway one with `scripts/demo-repo.sh <dir>` (in the scratchpad); it has branches in every state the UI shows.
-- Drive the TUI in tmux on a private socket (`tmux -L treetop-test`) and read it with `capture-pane -p`. Send keys one at a time with a short sleep: Bubble Tea v1 merges a burst of keys into one multi-rune message (treetop replays them, but tests shouldn't depend on it), and `Escape` followed quickly by a key arrives as `Alt+key`.
+- Drive the TUI in tmux on a private socket (`tmux -L treetop-test`) and read it with `capture-pane -p`. Send keys with a short sleep after `Escape`: one followed quickly by a key arrives as `Alt+key` (and `esc` in the list quits). Bubble Tea v2 delivers typed text one key per character, so a burst of keys is fine.
 - PR status needs a GitHub remote. To test it without touching a real repo, clone one into the scratchpad and create local branches for its PR heads (`git fetch origin pull/<n>/head:<branch>`).
 
 ## Conventions

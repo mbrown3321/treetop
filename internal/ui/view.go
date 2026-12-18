@@ -7,8 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/mattn/go-runewidth"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mbrown3321/treetop/internal/gh"
 	"github.com/mbrown3321/treetop/internal/git"
@@ -17,13 +18,20 @@ import (
 
 const detailHeight = 4
 
-// View renders the whole screen.
-func (m Model) View() string {
+// View renders the whole screen on the alternate screen.
+func (m Model) View() tea.View {
+	v := tea.NewView(m.screen())
+	v.AltScreen = true
+	return v
+}
+
+// screen is the text of the whole screen.
+func (m Model) screen() string {
 	if m.width == 0 {
 		return ""
 	}
 	if m.err != nil {
-		return errStyle.Render("treetop: ") + m.err.Error() + "\n\n" + dimStyle.Render("press q to quit") + "\n"
+		return m.st.err.Render("treetop: ") + m.err.Error() + "\n\n" + m.st.dim.Render("press q to quit") + "\n"
 	}
 	if m.repo == nil {
 		return m.spin.View() + " reading repository…\n"
@@ -31,12 +39,12 @@ func (m Model) View() string {
 
 	header := m.viewHeader()
 	footer := m.viewFooter()
-	rule := dimStyle.Render(strings.Repeat("─", m.width))
+	rule := m.st.dim.Render(strings.Repeat("─", m.width))
 
 	var body string
 	switch m.mode {
 	case modeHelp:
-		body = m.place(helpView())
+		body = m.place(m.helpView())
 	case modeConfirm:
 		body = m.place(m.confirmView())
 	default:
@@ -56,9 +64,9 @@ func (m Model) viewHeader() string {
 	if name == "." || name == "" {
 		name = filepath.Base(m.repo.Root)
 	}
-	left := titleStyle.Render("treetop") + " " + boldStyle.Render(name)
+	left := m.st.title.Render("treetop") + " " + m.st.bold.Render(name)
 	if m.repo.Default != "" {
-		left += dimStyle.Render("  default ") + m.repo.Default
+		left += m.st.dim.Render("  default ") + m.repo.Default
 	}
 	nwt := 0
 	for _, r := range m.repo.Rows {
@@ -66,7 +74,7 @@ func (m Model) viewHeader() string {
 			nwt++
 		}
 	}
-	left += dimStyle.Render(fmt.Sprintf("  %d branches · %d worktrees", len(m.repo.Rows), nwt))
+	left += m.st.dim.Render(fmt.Sprintf("  %d branches · %d worktrees", len(m.repo.Rows), nwt))
 
 	var right string
 	switch {
@@ -75,11 +83,11 @@ func (m Model) viewHeader() string {
 	default:
 		switch short, _ := m.prsMissing(); {
 		case m.prBusy:
-			right = m.spin.View() + dimStyle.Render(" "+short)
+			right = m.spin.View() + m.st.dim.Render(" "+short)
 		case short != "":
-			right = dimStyle.Render(short)
+			right = m.st.dim.Render(short)
 		default:
-			right = greenStyle.Render("●") + dimStyle.Render(" gh")
+			right = m.st.green.Render("●") + m.st.dim.Render(" gh")
 		}
 	}
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right)
@@ -95,8 +103,8 @@ type cols struct{ branch, wt, track, state, age, subject, pr int }
 func (m Model) layout() cols {
 	c := cols{branch: 6, wt: 8, track: 7, state: 7, age: 4, pr: 13}
 	for _, r := range m.rows {
-		c.branch = max(c.branch, runewidth.StringWidth(r.Name)+2)
-		c.wt = max(c.wt, runewidth.StringWidth(m.wtLabel(r)))
+		c.branch = max(c.branch, ansi.StringWidth(r.Name)+2)
+		c.wt = max(c.wt, ansi.StringWidth(m.wtLabel(r)))
 	}
 	c.branch = min(c.branch, 30)
 	c.wt = min(c.wt, 24)
@@ -114,8 +122,8 @@ func cell(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	s = runewidth.Truncate(s, w, "…")
-	return runewidth.FillRight(s, w)
+	s = ansi.Truncate(s, w, "…")
+	return s + strings.Repeat(" ", w-ansi.StringWidth(s))
 }
 
 func (m Model) viewTable() string {
@@ -140,10 +148,10 @@ func (m Model) viewTable() string {
 	}
 	hdr += cell("↑↓", c.track) + " " + cell("STATE", c.state) + " " + cell("AGE", c.age) + " " +
 		cell("LAST COMMIT", c.subject) + " " + cell("PR", c.pr)
-	b.WriteString(headStyle.Render(hdr))
+	b.WriteString(m.st.head.Render(hdr))
 
 	if len(m.rows) == 0 {
-		b.WriteString("\n" + dimStyle.Render("  no branches match the filter"))
+		b.WriteString("\n" + m.st.dim.Render("  no branches match the filter"))
 		h--
 	}
 	for i := off; i < off+h; i++ {
@@ -159,7 +167,7 @@ func (m Model) viewTable() string {
 func (m Model) viewRow(r git.Row, c cols, sel bool) string {
 	bg := lipgloss.NewStyle()
 	if sel {
-		bg = bg.Background(selBg)
+		bg = bg.Background(m.st.selBg)
 	}
 	st := func(s lipgloss.Style, text string, w int) string {
 		if w <= 0 {
@@ -179,31 +187,31 @@ func (m Model) viewRow(r git.Row, c cols, sel bool) string {
 	nameStyle := lipgloss.NewStyle()
 	switch {
 	case r.Current:
-		nameStyle = nameStyle.Foreground(accent).Bold(true)
+		nameStyle = m.st.key
 	case r.WT != nil:
 		nameStyle = nameStyle.Bold(true)
 	case r.Branch == nil || r.Branch.Name == "":
-		nameStyle = dimStyle
+		nameStyle = m.st.dim
 	}
 	if sel {
 		nameStyle = nameStyle.Bold(true)
 	}
 
-	out := keyStyle.Inherit(bg).Render(marker) + st(nameStyle, name, c.branch)
+	out := m.st.key.Inherit(bg).Render(marker) + st(nameStyle, name, c.branch)
 	if c.wt > 0 {
-		out += st(cyanStyle, m.wtLabel(r), c.wt)
+		out += st(m.st.cyan, m.wtLabel(r), c.wt)
 	}
 
 	// ahead / behind upstream
-	track, trackStyle := "", dimStyle
+	track, trackStyle := "", m.st.dim
 	if b := r.Branch; b != nil && b.Name != "" {
 		switch {
 		case b.Gone:
-			track, trackStyle = "gone", redStyle
+			track, trackStyle = "gone", m.st.red
 		case b.Upstream == "":
 			track = "local"
 		case b.Ahead == 0 && b.Behind == 0:
-			track, trackStyle = "=", greenStyle
+			track, trackStyle = "=", m.st.green
 		default:
 			var parts []string
 			if b.Ahead > 0 {
@@ -212,26 +220,26 @@ func (m Model) viewRow(r git.Row, c cols, sel bool) string {
 			if b.Behind > 0 {
 				parts = append(parts, fmt.Sprintf("↓%d", b.Behind))
 			}
-			track, trackStyle = strings.Join(parts, " "), yellowStyle
+			track, trackStyle = strings.Join(parts, " "), m.st.yellow
 			if b.Behind == 0 {
-				trackStyle = greenStyle
+				trackStyle = m.st.green
 			}
 		}
 	}
 	out += st(trackStyle, track, c.track)
 
 	// working tree state
-	state, stateStyle := "—", dimStyle
+	state, stateStyle := "—", m.st.dim
 	if w := r.WT; w != nil {
 		switch {
 		case w.Prunable:
-			state, stateStyle = "missing", redStyle
+			state, stateStyle = "missing", m.st.red
 		case w.Dirty < 0:
 			state = "?"
 		case w.Dirty == 0:
-			state, stateStyle = "clean", greenStyle
+			state, stateStyle = "clean", m.st.green
 		default:
-			state, stateStyle = fmt.Sprintf("●%d mod", w.Dirty), orangeStyle
+			state, stateStyle = fmt.Sprintf("●%d mod", w.Dirty), m.st.orange
 		}
 	}
 	out += st(stateStyle, state, c.state)
@@ -240,7 +248,7 @@ func (m Model) viewRow(r git.Row, c cols, sel bool) string {
 	if b := r.Branch; b != nil {
 		age, subject = relTime(b.Time), b.Subject
 	}
-	out += st(dimStyle, age, c.age)
+	out += st(m.st.dim, age, c.age)
 	out += st(lipgloss.NewStyle(), subject, c.subject)
 
 	pr := m.prs[r.Name]
@@ -253,30 +261,30 @@ func (m Model) viewRow(r git.Row, c cols, sel bool) string {
 
 func (m Model) prCell(pr gh.PR, w int, bg lipgloss.Style) string {
 	if pr.Number == 0 {
-		return dimStyle.Inherit(bg).Render(cell("—", w))
+		return m.st.dim.Inherit(bg).Render(cell("—", w))
 	}
 	num := fmt.Sprintf("#%d ", pr.Number)
 	var label string
 	var s lipgloss.Style
 	switch {
 	case pr.State == "MERGED":
-		label, s = "merged", purpleStyle
+		label, s = "merged", m.st.purple
 	case pr.State == "CLOSED":
-		label, s = "closed", redStyle
+		label, s = "closed", m.st.red
 	case pr.Draft:
-		label, s = "draft", dimStyle
+		label, s = "draft", m.st.dim
 	default:
-		label, s = "open", greenStyle
+		label, s = "open", m.st.green
 	}
 	check := ""
 	if pr.State == "OPEN" {
 		switch pr.Checks {
 		case gh.ChecksPass:
-			check = greenStyle.Inherit(bg).Render(" ✓")
+			check = m.st.green.Inherit(bg).Render(" ✓")
 		case gh.ChecksFail:
-			check = redStyle.Inherit(bg).Render(" ✗")
+			check = m.st.red.Inherit(bg).Render(" ✗")
 		case gh.ChecksPending:
-			check = yellowStyle.Inherit(bg).Render(" •")
+			check = m.st.yellow.Inherit(bg).Render(" •")
 		}
 	}
 	text := bg.Render(num) + s.Inherit(bg).Render(label) + check
@@ -308,18 +316,18 @@ func (m Model) viewDetail() string {
 	r, ok := m.selected()
 	lines := make([]string, 0, detailHeight)
 	if ok {
-		label := func(s string) string { return dimStyle.Render(fmt.Sprintf("%-9s", s)) }
+		label := func(s string) string { return m.st.dim.Render(fmt.Sprintf("%-9s", s)) }
 		if r.WT != nil {
 			extra := ""
 			if r.WT.Main {
-				extra += dimStyle.Render("  (main worktree)")
+				extra += m.st.dim.Render("  (main worktree)")
 			}
 			if r.WT.Locked {
-				extra += yellowStyle.Render("  locked")
+				extra += m.st.yellow.Render("  locked")
 			}
-			lines = append(lines, label("path")+cyanStyle.Render(tilde(r.WT.Path))+extra)
+			lines = append(lines, label("path")+m.st.cyan.Render(tilde(r.WT.Path))+extra)
 		} else {
-			lines = append(lines, label("path")+dimStyle.Render("not checked out — n creates a worktree"))
+			lines = append(lines, label("path")+m.st.dim.Render("not checked out — n creates a worktree"))
 		}
 		if b := r.Branch; b != nil {
 			up := b.Upstream
@@ -327,17 +335,17 @@ func (m Model) viewDetail() string {
 				up = "no upstream"
 			}
 			if b.Gone {
-				up += redStyle.Render(" (deleted on remote)")
+				up += m.st.red.Render(" (deleted on remote)")
 			}
 			merged := ""
 			if b.Merged && !r.Default && m.repo.Default != "" {
-				merged = purpleStyle.Render("  merged into " + m.repo.Default)
+				merged = m.st.purple.Render("  merged into " + m.repo.Default)
 			}
 			lines = append(lines, label("upstream")+up+merged)
-			lines = append(lines, label("commit")+yellowStyle.Render(b.Hash)+" "+b.Subject+dimStyle.Render(" — "+b.Author+", "+relTime(b.Time)+" ago"))
+			lines = append(lines, label("commit")+m.st.yellow.Render(b.Hash)+" "+b.Subject+m.st.dim.Render(" — "+b.Author+", "+relTime(b.Time)+" ago"))
 		}
 		if pr, has := m.prs[r.Name]; has && r.Branch != nil && r.Branch.Name != "" {
-			lines = append(lines, label("pr")+fmt.Sprintf("#%d %s ", pr.Number, pr.Title)+dimStyle.Render(pr.URL))
+			lines = append(lines, label("pr")+fmt.Sprintf("#%d %s ", pr.Number, pr.Title)+m.st.dim.Render(pr.URL))
 		}
 	}
 	for len(lines) < detailHeight {
@@ -356,42 +364,42 @@ func (m Model) viewFooter() string {
 	case modeNew:
 		path := ""
 		if v := m.newBranchName(); v != "" {
-			path = dimStyle.Render("  → " + tilde(m.repo.NewWorktreePath(v)))
+			path = m.st.dim.Render("  → " + tilde(m.repo.NewWorktreePath(v)))
 		}
 		return m.input.View() + path
 	case modeConfirm:
-		return keyStyle.Render("y") + dimStyle.Render(" confirm · any other key cancels")
+		return m.st.key.Render("y") + m.st.dim.Render(" confirm · any other key cancels")
 	}
 	if m.status != "" {
 		// git errors span several lines; keep the status to one so the
 		// layout holds.
-		s := runewidth.Truncate(proc.OneLine(m.status), max(m.width-2, 1), "…")
+		s := ansi.Truncate(proc.OneLine(m.status), max(m.width-2, 1), "…")
 		if m.isErr {
-			return errStyle.Render("✗ ") + s
+			return m.st.err.Render("✗ ") + s
 		}
-		return greenStyle.Render("✓ ") + s
+		return m.st.green.Render("✓ ") + s
 	}
 	keys := []string{"↑↓", "move", "/", "filter", "enter", "cd", "e", "edit", "n", "new", "d", "rm wt", "D", "del branch", "p", "prune", "o", "PR", "f", "fetch", "?", "help", "q", "quit"}
 	var parts []string
 	for i := 0; i < len(keys); i += 2 {
-		parts = append(parts, keyStyle.Render(keys[i])+" "+dimStyle.Render(keys[i+1]))
+		parts = append(parts, m.st.key.Render(keys[i])+" "+m.st.dim.Render(keys[i+1]))
 	}
 	if f := m.filter.Value(); f != "" {
-		parts = append([]string{cyanStyle.Render("filter: " + f)}, parts...)
+		parts = append([]string{m.st.cyan.Render("filter: " + f)}, parts...)
 	}
-	return lipgloss.NewStyle().MaxWidth(m.width).Render(strings.Join(parts, dimStyle.Render(" · ")))
+	return lipgloss.NewStyle().MaxWidth(m.width).Render(strings.Join(parts, m.st.dim.Render(" · ")))
 }
 
 func (m Model) confirmView() string {
 	if m.confirm == nil {
 		return ""
 	}
-	body := boldStyle.Render(m.confirm.title) + "\n\n" + strings.Join(m.confirm.lines, "\n") +
-		"\n\n" + keyStyle.Render("y") + " yes   " + keyStyle.Render("n") + " no"
-	return modalStyle.Render(body)
+	body := m.st.bold.Render(m.confirm.title) + "\n\n" + strings.Join(m.confirm.lines(m.st), "\n") +
+		"\n\n" + m.st.key.Render("y") + " yes   " + m.st.key.Render("n") + " no"
+	return m.st.modal.Render(body)
 }
 
-func helpView() string {
+func (m Model) helpView() string {
 	rows := [][2]string{
 		{"↑/k ↓/j", "move"}, {"g / G", "top / bottom"}, {"/", "filter by branch name (esc clears)"},
 		{"enter", "quit and print the worktree path (for cd)"}, {"e", "open $VISUAL / $EDITOR in the worktree"},
@@ -402,15 +410,15 @@ func helpView() string {
 		{"q / esc", "quit"},
 	}
 	var b strings.Builder
-	b.WriteString(boldStyle.Render("treetop keys") + "\n\n")
+	b.WriteString(m.st.bold.Render("treetop keys") + "\n\n")
 	for _, r := range rows {
-		b.WriteString(keyStyle.Render(fmt.Sprintf("%-9s", r[0])) + " " + r[1] + "\n")
+		b.WriteString(m.st.key.Render(fmt.Sprintf("%-9s", r[0])) + " " + r[1] + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render("STATE  clean · ●N mod (uncommitted) · missing (dir gone)") + "\n")
-	b.WriteString(dimStyle.Render("↑↓     ahead/behind upstream · = in sync · local · gone") + "\n")
-	b.WriteString(dimStyle.Render("PR     ✓ checks pass · ✗ failing · • pending") + "\n\n")
-	b.WriteString(dimStyle.Render("press any key to close"))
-	return modalStyle.Render(b.String())
+	b.WriteString("\n" + m.st.dim.Render("STATE  clean · ●N mod (uncommitted) · missing (dir gone)") + "\n")
+	b.WriteString(m.st.dim.Render("↑↓     ahead/behind upstream · = in sync · local · gone") + "\n")
+	b.WriteString(m.st.dim.Render("PR     ✓ checks pass · ✗ failing · • pending") + "\n\n")
+	b.WriteString(m.st.dim.Render("press any key to close"))
+	return m.st.modal.Render(b.String())
 }
 
 func relTime(t time.Time) string {

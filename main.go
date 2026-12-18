@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/mbrown3321/treetop/internal/ui"
 )
@@ -27,7 +27,7 @@ func main() {
 		return
 	}
 
-	opts := []tea.ProgramOption{tea.WithAltScreen()}
+	var opts []tea.ProgramOption
 	if *cdMode {
 		opts = append(opts, tea.WithOutput(os.Stderr))
 	}

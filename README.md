@@ -24,7 +24,7 @@ commit   7bb88df fix ci cache — Demo, 2h ago
 
 ## Install
 
-Requires Go 1.24+ and git. The [GitHub CLI](https://cli.github.com) (`gh`) is
+Requires Go 1.26+ and git. The [GitHub CLI](https://cli.github.com) (`gh`) is
 optional: with it, treetop shows pull request status; without it, the PR column
 stays empty.
 
@@ -94,8 +94,10 @@ stale worktree. `docs/demo.tape` records the README GIF with [VHS](https://githu
 Plain `git` commands (`worktree list --porcelain`, `for-each-ref`, `status
 --porcelain`) gather the state, worktrees in parallel; `gh pr list --json` runs at
 the same time so the table appears before PR data arrives. Built with
-[Bubble Tea](https://github.com/charmbracelet/bubbletea) and
-[Lip Gloss](https://github.com/charmbracelet/lipgloss).
+[Bubble Tea](https://github.com/charmbracelet/bubbletea),
+[Bubbles](https://github.com/charmbracelet/bubbles) and
+[Lip Gloss](https://github.com/charmbracelet/lipgloss) v2; colors follow the
+terminal's light or dark background.
 
 ```bash
 make check   # gofmt, go vet, go test -race, build (same as CI)
@@ -103,7 +105,6 @@ make check   # gofmt, go vet, go test -race, build (same as CI)
 
 ## Roadmap
 
-- Move to Bubble Tea / Lip Gloss v2
 - Stash count, CI check details, live refresh on file changes
 - Config file: colors, sort order, hidden branches, worktree location template
 - Multi-repo mode
