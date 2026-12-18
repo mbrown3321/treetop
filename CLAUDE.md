@@ -37,6 +37,7 @@ Worktrees make parallel work easy and cleanup hard: branches pile up, worktrees 
 
 - Layout: `main.go` (flags), `internal/git` (reads state and runs actions with plain `git`), `internal/gh` (PRs via `gh pr list --json`), `internal/proc` (what every subprocess shares: no terminal prompts, the editor command), `internal/ui` (Bubble Tea model, view, styles). The UI never shells out directly; it calls `internal/git` / `internal/gh` from `tea.Cmd`s so the screen never blocks.
 - Every destructive action (removing a worktree, deleting or pruning branches) asks for confirmation in the UI. Force variants (`--force`, `-D`) are never the default: they need their own explicit yes that says what will be lost.
+- Text from git, gh and remotes is untrusted: anyone who can push can put terminal escape sequences in a subject, branch name or PR title. Keep it exact in the data (git commands take names and paths back) and pass it through `ui.Display` wherever it is drawn (`displayMessage` for multi-line errors), which writes control and invisible characters out (`\x1b`, `\u202e`) instead of sending them. The `safe` filter on the whole screen is only a backstop.
 - PRs match local branches by head branch name; PRs from forks are ignored so they can't mark an unrelated local branch as merged.
 - `enter` prints the chosen worktree path; with `--cd` the UI draws on stderr so a shell function can `cd "$(treetop --cd)"`.
 - Format with `gofmt` (`make fmt`). `.editorconfig` sets up editors to match.

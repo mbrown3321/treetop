@@ -46,7 +46,13 @@ func main() {
 	if *cdMode {
 		fmt.Println(m.Chosen)
 	} else {
-		fmt.Printf("%s\n", m.Chosen)
+		// On a terminal the path is shown, so a hostile folder name can't send
+		// escape sequences; captured output stays exact for scripts.
+		if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+			fmt.Println(ui.Display(m.Chosen))
+		} else {
+			fmt.Println(m.Chosen)
+		}
 		fmt.Fprintln(os.Stderr, "tip: add the shell function from the README to cd there automatically")
 	}
 }

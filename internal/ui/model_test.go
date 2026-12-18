@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mbrown3321/treetop/internal/gh"
@@ -558,8 +560,17 @@ func TestPrune(t *testing.T) {
 func TestAltScreen(t *testing.T) {
 	t.Parallel()
 	h := start(t, newFixture(t).main, nil)
-	if !h.m.View().AltScreen {
+	v := h.m.View()
+	if !v.AltScreen {
 		t.Error("the UI should draw on the alternate screen")
+	}
+	// The screen goes through safe: even a style that emits a hyperlink can't
+	// send one.
+	st := *h.m.st
+	st.title = st.title.Hyperlink("https://x.example/")
+	h.m.st = &st
+	if strings.Contains(ansi.Strip(h.m.screen()), "treetop") && strings.Contains(h.m.View().Content, "\x1b]8;") {
+		t.Error("the screen doesn't go through safe")
 	}
 }
 
@@ -741,5 +752,114 @@ func TestDarkBackground(t *testing.T) {
 		if got := darkBackground(in); got != want {
 			t.Errorf("darkBackground(%q) = %v, want %v", in, got, want)
 		}
+	}
+}
+
+// Text from commits, branch names and paths can carry terminal escape
+// sequences. They must be shown, written out, rather than sent: only the
+// styles' own colors may reach the terminal, columns stay aligned, and actions
+// still use the exact branch name.
+func TestHostileTextIsShownNotSent(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	evil := "evil\u009b2J"                           // C1 CSI: git allows it in ref names
+	path := filepath.Join(f.dir, "wt-\x1b[8mhidden") // SGR conceal in a folder name
+	testrepo.Git(t, f.main, "branch", evil, "merged")
+	testrepo.Git(t, f.main, "worktree", "add", "-q", path, "unmerged")
+	testrepo.Git(t, f.main, "commit", "-q", "--allow-empty", "-m", "see \x1b]8;;https://x.example/\x07docs \x1b]52;c;ZXZpbA==\x07")
+	h := start(t, f.main, nil)
+	h.send(doneMsg{err: errors.New("fatal: remote said \x1b[8mhidden")})
+
+	content := h.m.View().Content
+	if rest := regexp.MustCompile("\x1b\\[[0-9;:]*m").ReplaceAllString(content, ""); strings.ContainsAny(rest, "\x1b\u009b") {
+		t.Errorf("an escape sequence other than the styles' colors reaches the terminal:\n%q", rest)
+	}
+	plain := ansi.Strip(content)
+	for _, want := range []string{
+		`evil\u009b2J`,                           // the name, written out
+		`wt-\x1b[8mhidden`,                       // the path
+		`see \x1b]8;;https://x.example/\x07docs`, // the subject
+		`remote said \x1b[8mhidden`,              // the status line
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("screen doesn't show %s:\n%s", want, plain)
+		}
+	}
+
+	for _, l := range strings.Split(plain, "\n") {
+		if strings.HasPrefix(l, "commit") && !strings.Contains(l, `see \x1b]8;;`) {
+			t.Errorf("detail pane doesn't write out the subject: %q", l)
+		}
+	}
+
+	// Every table row is as wide as the header.
+	lines := strings.Split(plain, "\n")
+	for _, l := range lines[3 : 3+len(h.m.rows)] {
+		if got, want := ansi.StringWidth(l), ansi.StringWidth(lines[2]); got != want {
+			t.Errorf("row is %d columns, header %d: %q", got, want, l)
+		}
+	}
+
+	h.selectRow("unmerged")
+	h.wantView(`wt-\x1b[8mhidden`, "path     "+Display(path))
+
+	h.selectRow(evil)
+	h.press("D")
+	h.wantView(`Delete branch evil\u009b2J?`)
+	h.press("y")
+	if f.hasBranch(t, evil) {
+		t.Errorf("D did not delete %q: %s", evil, h.m.status)
+	}
+}
+
+func TestDisplay(t *testing.T) {
+	for in, want := range map[string]string{
+		"feat/x":              "feat/x",
+		"évite ☕ 修正":          "évite ☕ 修正",
+		"a\x1b[8mb":           `a\x1b[8mb`,
+		"c1\u009b2J":          `c1\u009b2J`,
+		"bell\x07 del\x7f\tx": `bell\x07 del\x7f\x09x`,
+		"a\x9b8mb":            `a\x9b8mb`, // C1 CSI as a raw byte, not UTF-8
+		"cp1252 \x9eluté":     `cp1252 \x9eluté`,
+		"ma\u200bin":          `ma\u200bin`,    // zero-width space
+		"\u202egnp.exe":       `\u202egnp.exe`, // bidi override
+		"line\u2028sep":       `line\u2028sep`,
+	} {
+		if got := Display(in); got != want {
+			t.Errorf("Display(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSafe(t *testing.T) {
+	red := lipgloss.NewStyle().Foreground(lipgloss.Color("#ff0000")).Render("red")
+	for in, want := range map[string]string{
+		red + "\nnext": red + "\nnext", // the styles' colors and newlines stay
+		"a\x1b]8;;https://x/\x1b\\b\x1b]8;;\x1b\\": "ab",       // hyperlink
+		"x\x1b]52;c;ZXZpbA==\x07y":                 "xy",       // clipboard write
+		"\x1b[2J\x1b[Hz\x1b[?1049l":                "z",        // clear, home, leave alt screen
+		"k\x1b[>4;2mk":                             "kk",       // modifyOtherKeys, not a color
+		"t\x07a\bb\rc\u009b31md":                   "tabc31md", // C0 and C1 controls
+	} {
+		if got := safe(in); got != want {
+			t.Errorf("safe(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDisplayMessage(t *testing.T) {
+	got := displayMessage("fatal: dubious\r\n\tgit config \x1b[8mx\n")
+	if want := "fatal: dubious\n    git config \\x1b[8mx\n"; got != want {
+		t.Errorf("displayMessage = %q, want %q", got, want)
+	}
+}
+
+// A fatal load error keeps its lines, so git's hints stay readable.
+func TestFatalErrorKeepsLines(t *testing.T) {
+	var m tea.Model = New(t.TempDir())
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	next, _ := m.Update(loadedMsg{err: errors.New("detected dubious ownership\n\tgit config --global --add safe.directory /x")})
+	if got := ansi.Strip(next.(Model).View().Content); !strings.Contains(got, "ownership\n    git config") {
+		t.Errorf("fatal error lost its lines:\n%s", got)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -20,9 +22,79 @@ const detailHeight = 4
 
 // View renders the whole screen on the alternate screen.
 func (m Model) View() tea.View {
-	v := tea.NewView(m.screen())
+	v := tea.NewView(safe(m.screen()))
 	v.AltScreen = true
 	return v
+}
+
+// Display makes text from git, gh or a remote safe to draw. Anyone who can
+// push can put terminal escape sequences in a commit subject, branch name or
+// PR title; Display writes out visibly (\x1b, \u202e) every control
+// character, invisible format character (zero-width space, bidi override),
+// line separator and byte that isn't UTF-8, instead of sending it. So the text
+// can't recolor, hide, link or move anything, and two names that differ only
+// by such characters still look different. Data stays exact everywhere else:
+// git commands take names and paths back.
+func Display(s string) string {
+	if utf8.ValidString(s) && !strings.ContainsFunc(s, hidden) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && n == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case !hidden(r):
+			b.WriteString(s[i : i+n])
+		case r < 0x80:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+		i += n
+	}
+	return b.String()
+}
+
+func hidden(r rune) bool {
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+// displayMessage is Display for an error message: its lines stay lines and
+// its tabs become spaces.
+func displayMessage(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\t", "    "), "\n")
+	for i, l := range lines {
+		lines[i] = Display(strings.TrimSuffix(l, "\r"))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// safe drops every escape sequence and control character from a rendered
+// screen except newlines and plain color sequences (CSI params m, the form the
+// styles produce): a backstop for text that missed Display.
+func safe(screen string) string {
+	var b strings.Builder
+	b.Grow(len(screen))
+	var state byte
+	for len(screen) > 0 {
+		seq, width, n, next := ansi.DecodeSequence(screen, state, nil)
+		switch {
+		case width > 0, seq == "\n", isColor(seq):
+			b.WriteString(seq)
+		}
+		screen, state = screen[n:], next
+	}
+	return b.String()
+}
+
+// isColor reports whether seq is ESC [ params m, with no private marker or
+// intermediate (ESC [ > 4 ; 2 m changes how keys are reported).
+func isColor(seq string) bool {
+	params, ok := strings.CutPrefix(seq, "\x1b[")
+	params, ok2 := strings.CutSuffix(params, "m")
+	return ok && ok2 && strings.Trim(params, "0123456789;:") == ""
 }
 
 // screen is the text of the whole screen.
@@ -31,7 +103,7 @@ func (m Model) screen() string {
 		return ""
 	}
 	if m.err != nil {
-		return m.st.err.Render("treetop: ") + m.err.Error() + "\n\n" + m.st.dim.Render("press q to quit") + "\n"
+		return m.st.err.Render("treetop: ") + displayMessage(m.err.Error()) + "\n\n" + m.st.dim.Render("press q to quit") + "\n"
 	}
 	if m.repo == nil {
 		return m.spin.View() + " reading repository…\n"
@@ -64,9 +136,9 @@ func (m Model) viewHeader() string {
 	if name == "." || name == "" {
 		name = filepath.Base(m.repo.Root)
 	}
-	left := m.st.title.Render("treetop") + " " + m.st.bold.Render(name)
+	left := m.st.title.Render("treetop") + " " + m.st.bold.Render(Display(name))
 	if m.repo.Default != "" {
-		left += m.st.dim.Render("  default ") + m.repo.Default
+		left += m.st.dim.Render("  default ") + Display(m.repo.Default)
 	}
 	nwt := 0
 	for _, r := range m.repo.Rows {
@@ -103,8 +175,8 @@ type cols struct{ branch, wt, track, state, age, subject, pr int }
 func (m Model) layout() cols {
 	c := cols{branch: 6, wt: 8, track: 7, state: 7, age: 4, pr: 13}
 	for _, r := range m.rows {
-		c.branch = max(c.branch, ansi.StringWidth(r.Name)+2)
-		c.wt = max(c.wt, ansi.StringWidth(m.wtLabel(r)))
+		c.branch = max(c.branch, ansi.StringWidth(Display(r.Name))+2)
+		c.wt = max(c.wt, ansi.StringWidth(Display(m.wtLabel(r))))
 	}
 	c.branch = min(c.branch, 30)
 	c.wt = min(c.wt, 24)
@@ -122,7 +194,7 @@ func cell(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	s = ansi.Truncate(s, w, "…")
+	s = ansi.Truncate(Display(s), w, "…")
 	return s + strings.Repeat(" ", w-ansi.StringWidth(s))
 }
 
@@ -325,12 +397,12 @@ func (m Model) viewDetail() string {
 			if r.WT.Locked {
 				extra += m.st.yellow.Render("  locked")
 			}
-			lines = append(lines, label("path")+m.st.cyan.Render(tilde(r.WT.Path))+extra)
+			lines = append(lines, label("path")+m.st.cyan.Render(Display(tilde(r.WT.Path)))+extra)
 		} else {
 			lines = append(lines, label("path")+m.st.dim.Render("not checked out — n creates a worktree"))
 		}
 		if b := r.Branch; b != nil {
-			up := b.Upstream
+			up := Display(b.Upstream)
 			if up == "" {
 				up = "no upstream"
 			}
@@ -339,13 +411,13 @@ func (m Model) viewDetail() string {
 			}
 			merged := ""
 			if b.Merged && !r.Default && m.repo.Default != "" {
-				merged = m.st.purple.Render("  merged into " + m.repo.Default)
+				merged = m.st.purple.Render("  merged into " + Display(m.repo.Default))
 			}
 			lines = append(lines, label("upstream")+up+merged)
-			lines = append(lines, label("commit")+m.st.yellow.Render(b.Hash)+" "+b.Subject+m.st.dim.Render(" — "+b.Author+", "+relTime(b.Time)+" ago"))
+			lines = append(lines, label("commit")+m.st.yellow.Render(b.Hash)+" "+Display(b.Subject)+m.st.dim.Render(" — "+Display(b.Author)+", "+relTime(b.Time)+" ago"))
 		}
 		if pr, has := m.prs[r.Name]; has && r.Branch != nil && r.Branch.Name != "" {
-			lines = append(lines, label("pr")+fmt.Sprintf("#%d %s ", pr.Number, pr.Title)+m.st.dim.Render(pr.URL))
+			lines = append(lines, label("pr")+fmt.Sprintf("#%d %s ", pr.Number, Display(pr.Title))+m.st.dim.Render(Display(pr.URL)))
 		}
 	}
 	for len(lines) < detailHeight {
@@ -364,7 +436,7 @@ func (m Model) viewFooter() string {
 	case modeNew:
 		path := ""
 		if v := m.newBranchName(); v != "" {
-			path = m.st.dim.Render("  → " + tilde(m.repo.NewWorktreePath(v)))
+			path = m.st.dim.Render("  → " + Display(tilde(m.repo.NewWorktreePath(v))))
 		}
 		return m.input.View() + path
 	case modeConfirm:
@@ -373,7 +445,7 @@ func (m Model) viewFooter() string {
 	if m.status != "" {
 		// git errors span several lines; keep the status to one so the
 		// layout holds.
-		s := ansi.Truncate(proc.OneLine(m.status), max(m.width-2, 1), "…")
+		s := ansi.Truncate(displayMessage(proc.OneLine(m.status)), max(m.width-2, 1), "…")
 		if m.isErr {
 			return m.st.err.Render("✗ ") + s
 		}
@@ -394,7 +466,7 @@ func (m Model) confirmView() string {
 	if m.confirm == nil {
 		return ""
 	}
-	body := m.st.bold.Render(m.confirm.title) + "\n\n" + strings.Join(m.confirm.lines(m.st), "\n") +
+	body := m.st.bold.Render(Display(m.confirm.title)) + "\n\n" + strings.Join(m.confirm.lines(m.st), "\n") +
 		"\n\n" + m.st.key.Render("y") + " yes   " + m.st.key.Render("n") + " no"
 	return m.st.modal.Render(body)
 }

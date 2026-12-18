@@ -448,7 +448,7 @@ func (m Model) askRemoveWorktree() (tea.Model, tea.Cmd) {
 	if r.WT.Prunable {
 		m.confirm = &confirm{
 			title: "Prune stale worktree?",
-			lines: plain(path+" no longer exists.", "Run `git worktree prune` to forget it?"),
+			lines: plain(Display(path)+" no longer exists.", "Run `git worktree prune` to forget it?"),
 			yes: func() tea.Cmd {
 				return func() tea.Msg {
 					return doneMsg{ok: "pruned stale worktrees", err: git.PruneWorktrees(root), refresh: true}
@@ -464,7 +464,7 @@ func (m Model) askRemoveWorktree() (tea.Model, tea.Cmd) {
 		title = "Remove worktree AND discard changes?"
 	}
 	lines := func(st *styles) []string {
-		l := []string{path, "Branch " + name + " is kept."}
+		l := []string{Display(path), "Branch " + Display(name) + " is kept."}
 		if force {
 			l = append(l, st.red.Render(fmt.Sprintf("%d uncommitted change(s) will be lost.", dirty)))
 		}
@@ -500,7 +500,7 @@ func (m Model) askDeleteBranch() (tea.Model, tea.Cmd) {
 	root, name := m.repo.Root, r.Name
 	m.confirm = &confirm{
 		title: "Delete branch " + name + "?",
-		lines: plain("git branch -d " + name),
+		lines: plain("git branch -d " + Display(name)),
 		yes:   func() tea.Cmd { return deleteBranchCmd(root, name) },
 	}
 	m.mode = modeConfirm
@@ -516,7 +516,7 @@ func deleteBranchCmd(root, name string) tea.Cmd {
 				after: &confirm{
 					title: "Force-delete unmerged branch " + name + "?",
 					lines: func(st *styles) []string {
-						return []string{st.red.Render("Commits only on this branch will be lost."), "git branch -D " + name}
+						return []string{st.red.Render("Commits only on this branch will be lost."), "git branch -D " + Display(name)}
 					},
 					yes: func() tea.Cmd {
 						return func() tea.Msg {
@@ -555,7 +555,7 @@ func (m Model) askPrune() (tea.Model, tea.Cmd) {
 	}
 	def := m.repo.Default
 	lines := func(st *styles) []string {
-		l := []string{"Branches without a worktree, merged into " + def + " or via a merged PR:", ""}
+		l := []string{"Branches without a worktree, merged into " + Display(def) + " or via a merged PR:", ""}
 		for i, c := range cands {
 			if i == 12 {
 				l = append(l, st.dim.Render(fmt.Sprintf("  … and %d more", len(cands)-i)))
@@ -565,7 +565,7 @@ func (m Model) askPrune() (tea.Model, tea.Cmd) {
 			if c.force {
 				note = st.dim.Render("  (PR merged, -D)")
 			}
-			l = append(l, "  "+c.name+note)
+			l = append(l, "  "+Display(c.name)+note)
 		}
 		return l
 	}
