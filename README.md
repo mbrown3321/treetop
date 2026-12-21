@@ -24,13 +24,22 @@ commit   7bb88df fix ci cache — Demo, 2h ago
 
 ## Install
 
-Requires Go 1.26+ and git. The [GitHub CLI](https://cli.github.com) (`gh`) is
+Requires git. The [GitHub CLI](https://cli.github.com) (`gh`) is
 optional: with it, treetop shows pull request status; without it, the PR column
 stays empty.
+
+With Go 1.26+:
 
 ```bash
 go install github.com/mbrown3321/treetop@latest
 ```
+
+Or download a binary for macOS, Linux or Windows (amd64 and arm64) from the
+[releases page](https://github.com/mbrown3321/treetop/releases) and put it on your
+`PATH`. The binaries aren't signed, so macOS blocks one downloaded with a browser
+until you run `xattr -d com.apple.quarantine treetop`.
+The Windows build is untested so far: set `EDITOR` to a program without spaces in its
+path for `e` to work.
 
 Or from a checkout:
 
@@ -108,7 +117,7 @@ make check   # gofmt, go vet, go test -race, build (same as CI)
 - Stash count, CI check details, live refresh on file changes
 - Config file: colors, sort order, hidden branches, worktree location template
 - Multi-repo mode
-- Releases with GoReleaser and a Homebrew tap
+- Homebrew tap
 
 ## License
 

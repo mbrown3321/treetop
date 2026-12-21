@@ -22,6 +22,15 @@ Worktrees make parallel work easy and cleanup hard: branches pile up, worktrees 
 - CI (`.github/workflows/ci.yml`) runs `make fmt-check`, `make lint`, `make test`, and `make build` on every push and PR.
 - Tests live next to the code they cover as `*_test.go`.
 
+### Releases
+
+The user pushes release tags; agents never create or push them. A `v*` tag runs `.github/workflows/release.yml`, which checks, builds and publishes with GoReleaser (`.goreleaser.yaml`). Commit subjects become the changelog.
+
+1. Check that `main` is pushed and CI passed. After changing `.goreleaser.yaml` or anything platform-specific, dry-run it: `goreleaser release --snapshot --clean` (writes to `dist/`, publishes nothing).
+2. Tag it with a semantic version: `git tag -a v0.1.0 -m v0.1.0`. A suffix like `v0.2.0-rc.1` makes a pre-release.
+3. Push the tag: `git push origin v0.1.0`.
+4. Check the Release run and that a downloaded binary's `treetop --version` reports the tag. If the run fails, fix it on `main` and tag the next patch version: the Go module proxy may already have cached the old tag, so never move one.
+
 ### Hooks (`.claude/settings.json`)
 
 - `guard-git.sh` (PreToolUse, Bash): `git commit` runs `make check` first and is blocked if it fails. The check runs in the repository being committed to (the session's cwd, followed through any `cd <dir>` before the commit and `git -C <dir>`; a target the hook can't resolve, like a shell variable, blocks the commit), so commits in agent worktrees under `.claude/worktrees/` are checked too. The checks cover the whole working tree, unstaged changes included. `git push` always asks the user.

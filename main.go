@@ -5,13 +5,27 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mbrown3321/treetop/internal/ui"
 )
 
-var version = "dev"
+// version is set by GoReleaser from the release tag.
+var version string
+
+// versionString is what --version reports: the release version, else the module
+// version Go embeds (go install, or a build inside the repository), else "dev".
+func versionString(stamped, module string) string {
+	if stamped != "" {
+		return stamped
+	}
+	if module == "" || module == "(devel)" {
+		return "dev"
+	}
+	return module
+}
 
 func main() {
 	dir := flag.String("C", ".", "run as if started in `dir`")
@@ -23,7 +37,11 @@ func main() {
 	}
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("treetop", version)
+		var module string
+		if info, ok := debug.ReadBuildInfo(); ok {
+			module = info.Main.Version
+		}
+		fmt.Println("treetop", versionString(version, module))
 		return
 	}
 

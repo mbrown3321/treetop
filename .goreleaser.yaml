@@ -1,0 +1,33 @@
+# Release builds, run by .github/workflows/release.yml on v* tags.
+# Try it without releasing: goreleaser release --snapshot --clean
+version: 2
+
+# Otherwise guessed from the git remote, which names the files wrong in a local clone.
+project_name: treetop
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version=v{{ .Version }}
+    # The commit's time, not the build's, so rebuilding a tag with the same Go gives the same binary.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+
+release:
+  # v1.0.0-rc.1 becomes a pre-release instead of "latest".
+  prerelease: auto

@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# Only the release job gets a token that can write to the repository, so the
+# actions and the GoReleaser version are pinned exactly.
+jobs:
+  # A tag can point at a commit CI never saw.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable # has the latest security fixes; go.mod only sets the minimum
+          check-latest: true
+
+      - run: make check
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the GitHub release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the changelog needs history back to the previous tag
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable # has the latest security fixes; go.mod only sets the minimum
+          check-latest: true
+          cache: false # CI on main can write the shared build cache
+
+      # The changelog starts at the last published full release. GoReleaser would
+      # take the tag before this one, even a pre-release or a tag whose release
+      # failed. Before the first release it starts at the first commit.
+      - name: Find the previous release
+        run: |
+          previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName')
+          echo "GORELEASER_PREVIOUS_TAG=${previous:-$(git rev-list --max-parents=0 HEAD)}" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Otherwise v1.0.0 on the same commit as v1.0.0-rc.1 rebuilds the rc.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
