@@ -4,6 +4,7 @@ package proc
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -28,18 +29,41 @@ func Message(stderr []byte, err error) string {
 }
 
 // Editor opens editor on dir. Like git, it runs $EDITOR through the shell, so
-// values with arguments or quoted paths ("code -w", "'/My Apps/ed'") work;
-// Windows has no sh, so there the value is split on spaces instead.
+// values with arguments or quoted paths ("code -w", "'/My Apps/ed'") work.
+// The shell would eat the backslashes of an unquoted C:\ed.exe, so on Windows
+// they become slashes.
 func Editor(editor, dir string) *exec.Cmd {
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		f := strings.Fields(editor)
-		cmd = exec.Command(f[0], append(f[1:], ".")...)
-	} else {
-		cmd = exec.Command("sh", "-c", editor+` "$@"`, editor, ".")
-	}
+	editor = filepath.ToSlash(editor)
+	cmd := exec.Command(shell(), "-c", editor+` "$@"`, editor, ".")
 	cmd.Dir = dir
 	return cmd
+}
+
+// shell is the POSIX shell to run $EDITOR with. Windows has none of its own,
+// but Git for Windows brings one, with vi, that usually isn't on PATH.
+func shell() string {
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("git", "--exec-path").Output(); err == nil {
+			return gitShell(strings.TrimSpace(string(out)))
+		}
+	}
+	return "sh"
+}
+
+// gitShell finds sh.exe in the Git for Windows installation whose
+// `git --exec-path` is execPath (<root>/mingw64/libexec/git-core), or returns
+// "sh" to look on PATH. bin/sh.exe comes first because it puts vi on PATH;
+// minimal installations only have the other. (`git var GIT_SHELL_PATH` needs a
+// recent git and may name the second one.)
+func gitShell(execPath string) string {
+	root := filepath.Join(execPath, "..", "..", "..")
+	for _, dir := range []string{"bin", "usr/bin"} {
+		sh := filepath.Join(root, dir, "sh.exe")
+		if _, err := os.Stat(sh); err == nil {
+			return sh
+		}
+	}
+	return "sh"
 }
 
 // OneLine joins a multi-line message into one line, keeping the spacing

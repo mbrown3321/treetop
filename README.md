@@ -38,8 +38,6 @@ Or download a binary for macOS, Linux or Windows (amd64 and arm64) from the
 [releases page](https://github.com/mbrown3321/treetop/releases) and put it on your
 `PATH`. The binaries aren't signed, so macOS blocks one downloaded with a browser
 until you run `xattr -d com.apple.quarantine treetop`.
-The Windows build is untested so far: set `EDITOR` to a program without spaces in its
-path for `e` to work.
 
 Or from a checkout:
 
@@ -70,7 +68,7 @@ quit without choosing, nothing happens.
 | `↑`/`k`, `↓`/`j`, `g`, `G` | move |
 | `/` | filter branches by name (`esc` clears) |
 | `enter` | quit and print the worktree path (see `tt` above) |
-| `e` | open `$VISUAL` / `$EDITOR` (default `vi`) in the worktree. Like git, treetop runs it through the shell, so arguments work: with `code -w` treetop waits until you close the window, with plain `code` it comes straight back |
+| `e` | open `$VISUAL` / `$EDITOR` (default `vi`) in the worktree. Like git, treetop runs it through the shell (on Windows, the one that comes with Git for Windows), so arguments and quoted paths work: with `code -w` treetop waits until you close the window, with plain `code` it comes straight back |
 | `n` | new worktree — for an existing branch, or a new branch from the default branch. It goes next to the main worktree as `<repo>-<branch>` |
 | `d` | remove the worktree (asks first; warns when uncommitted changes would be lost) or prune a stale one whose folder is gone |
 | `D` | delete the branch (asks first; an unmerged branch needs a second, explicit yes for `-D`) |

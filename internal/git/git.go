@@ -83,6 +83,7 @@ func Load(dir string) (*Repo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("not inside a git repository (%v)", err)
 	}
+	root = filepath.FromSlash(root) // git prints C:/dir on Windows
 	wts, err := worktrees(root)
 	if err != nil {
 		return nil, err
@@ -185,7 +186,7 @@ func worktrees(root string) ([]*Worktree, error) {
 		key, val, _ := strings.Cut(l, " ")
 		switch key {
 		case "worktree":
-			cur = &Worktree{Path: val, Main: len(res) == 0}
+			cur = &Worktree{Path: filepath.FromSlash(val), Main: len(res) == 0}
 			res = append(res, cur)
 		case "HEAD":
 			cur.Head = val

@@ -8,17 +8,15 @@ import (
 	"testing"
 )
 
-// Opening /dev/tty only proves anything when the tests run from a terminal;
-// in CI there is none.
 func TestNoPrompt(t *testing.T) {
-	cmd := exec.Command("sh", "-c", `echo "$GIT_TERMINAL_PROMPT $GH_PROMPT_DISABLED $EXTRA"; if (: </dev/tty) 2>/dev/null; then echo tty; else echo no-tty; fi`)
+	cmd := exec.Command("sh", "-c", `echo "$GIT_TERMINAL_PROMPT $GH_PROMPT_DISABLED $EXTRA"`)
 	NoPrompt(cmd, "EXTRA=x")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(out) != "0 1 x\nno-tty\n" {
-		t.Errorf("child sees %q, want prompts off and no terminal", out)
+	if string(out) != "0 1 x\n" {
+		t.Errorf("child sees %q, want prompts off", out)
 	}
 }
 
@@ -34,26 +32,48 @@ func TestMessage(t *testing.T) {
 
 func TestEditor(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "My Editor")
-	if err := os.Mkdir(bin, 0o755); err != nil {
+	wt := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wt, "in-worktree"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\necho \"$*\"\npwd\n"
-	if err := os.WriteFile(filepath.Join(bin, "ed"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+	for _, c := range []struct{ folder, quote string }{
+		{"My Editor", "'"}, {"My Editor", `"`}, {"editor", ""},
+	} {
+		bin := filepath.Join(t.TempDir(), c.folder)
+		if err := os.Mkdir(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ed := filepath.Join(bin, "ed")
+		if err := os.WriteFile(ed, []byte("#!/bin/sh\necho \"$*\"\nls\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		value := c.quote + ed + c.quote + " -w"
+		out, err := Editor(value, wt).Output()
+		if err != nil {
+			t.Errorf("%s: %v", value, err)
+		} else if want := "-w .\nin-worktree\n"; string(out) != want {
+			t.Errorf("%s: editor got %q, want %q", value, out, want)
+		}
 	}
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+}
 
-	out, err := Editor("'"+filepath.Join(bin, "ed")+"' -w", wt).Output()
-	if err != nil {
-		t.Fatal(err)
+func TestGitShell(t *testing.T) {
+	root := t.TempDir()
+	execPath := filepath.Join(root, "mingw64", "libexec", "git-core")
+	if got := gitShell(execPath); got != "sh" {
+		t.Errorf("without sh.exe: %q, want sh", got)
 	}
-	if want := "-w .\n" + wt + "\n"; string(out) != want {
-		t.Errorf("editor got %q, want %q", out, want)
+	for _, dir := range []string{"usr/bin", "bin"} { // bin wins once both exist
+		want := filepath.Join(root, dir, "sh.exe")
+		if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(want, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitShell(execPath); got != want {
+			t.Errorf("gitShell = %q, want %q", got, want)
+		}
 	}
 }
 

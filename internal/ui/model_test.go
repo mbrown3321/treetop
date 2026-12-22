@@ -5,7 +5,6 @@ import (
 	"image/color"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -20,6 +19,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mbrown3321/treetop/internal/gh"
+	"github.com/mbrown3321/treetop/internal/proc"
 	"github.com/mbrown3321/treetop/internal/testrepo"
 )
 
@@ -476,7 +476,7 @@ func TestNewWorktree(t *testing.T) {
 	if h.m.mode != modeNew || h.m.input.Placeholder != "merged" {
 		t.Fatalf("mode %v, placeholder %q", h.m.mode, h.m.input.Placeholder)
 	}
-	h.wantView("→ ", "/repo-merged")
+	h.wantView("→ ", string(filepath.Separator)+"repo-merged")
 	h.press("enter")
 	path := filepath.Join(f.dir, "repo-merged")
 	if _, err := os.Stat(path); err != nil {
@@ -726,7 +726,7 @@ func TestOpenPRWithoutPR(t *testing.T) {
 
 func TestEditorDone(t *testing.T) {
 	t.Parallel()
-	notFound := exec.Command("sh", "-c", "treetop-no-such-editor").Run() // exits 127
+	notFound := proc.Editor("treetop-no-such-editor", t.TempDir()).Run() // exits 127
 	for _, tc := range []struct {
 		name, editor string
 		err          error
@@ -762,8 +762,8 @@ func TestDarkBackground(t *testing.T) {
 func TestHostileTextIsShownNotSent(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	evil := "evil\u009b2J"                           // C1 CSI: git allows it in ref names
-	path := filepath.Join(f.dir, "wt-\x1b[8mhidden") // SGR conceal in a folder name
+	evil := "evil\u009b2J"                            // C1 CSI: git allows it in ref names
+	path := filepath.Join(f.dir, "wt-\u009b8mhidden") // conceal, in a form Windows allows in a folder name
 	testrepo.Git(t, f.main, "branch", evil, "merged")
 	testrepo.Git(t, f.main, "worktree", "add", "-q", path, "unmerged")
 	testrepo.Git(t, f.main, "commit", "-q", "--allow-empty", "-m", "see \x1b]8;;https://x.example/\x07docs \x1b]52;c;ZXZpbA==\x07")
@@ -777,7 +777,7 @@ func TestHostileTextIsShownNotSent(t *testing.T) {
 	plain := ansi.Strip(content)
 	for _, want := range []string{
 		`evil\u009b2J`,                           // the name, written out
-		`wt-\x1b[8mhidden`,                       // the path
+		`wt-\u009b8mhidden`,                      // the path
 		`see \x1b]8;;https://x.example/\x07docs`, // the subject
 		`remote said \x1b[8mhidden`,              // the status line
 	} {
@@ -801,7 +801,7 @@ func TestHostileTextIsShownNotSent(t *testing.T) {
 	}
 
 	h.selectRow("unmerged")
-	h.wantView(`wt-\x1b[8mhidden`, "path     "+Display(path))
+	h.wantView(`wt-\u009b8mhidden`, "path     "+Display(tilde(path)))
 
 	h.selectRow(evil)
 	h.press("D")

@@ -19,7 +19,7 @@ Worktrees make parallel work easy and cleanup hard: branches pile up, worktrees 
   6. Hand off for review: the `hunk show` command, a summary of the changes, the review findings, and how to verify (usually: run it against `scripts/demo-repo.sh`).
   7. Push only after the user approves, confirm CI passes, then mark the Linear issue Done.
 - The user may edit files during review. Treat those edits as intentional, never discard them, and fold them in before pushing.
-- CI (`.github/workflows/ci.yml`) runs `make fmt-check`, `make lint`, `make test`, and `make build` on every push and PR.
+- CI (`.github/workflows/ci.yml`) runs `make fmt-check`, `make lint`, `make test`, and `make build` on every push and PR, plus vet, tests and build on Windows.
 - Tests live next to the code they cover as `*_test.go`.
 
 ### Releases

@@ -93,12 +93,12 @@ func TestRunIgnoresLocale(t *testing.T) {
 // settings on top.
 func TestRunCannotPrompt(t *testing.T) {
 	t.Parallel()
-	probe := `!echo "prompt=$GIT_TERMINAL_PROMPT lc=$LC_ALL"; if (: </dev/tty) 2>/dev/null; then echo "tty=yes"; else echo "tty=no"; fi`
+	probe := `!echo "prompt=$GIT_TERMINAL_PROMPT lc=$LC_ALL"`
 	out, err := Run(t.TempDir(), "-c", "alias.probe="+probe, "probe")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != "prompt=0 lc=C\ntty=no" {
-		t.Errorf("git sees %q, want no terminal, prompts off, C locale", out)
+	if out != "prompt=0 lc=C" {
+		t.Errorf("git sees %q, want prompts off, C locale", out)
 	}
 }

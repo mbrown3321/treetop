@@ -28,3 +28,18 @@ jobs:
       - run: make lint
       - run: make test
       - run: make build
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # The Makefile's commands, without needing make.
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build -o treetop.exe .
