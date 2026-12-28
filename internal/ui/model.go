@@ -414,7 +414,7 @@ func (m Model) createWorktree(branch string) (tea.Model, tea.Cmd) {
 	for _, r := range repo.Rows {
 		if r.Branch != nil && r.Branch.Name == branch {
 			if r.WT != nil {
-				m.setStatus(branch+" is already checked out at "+r.WT.Path, true)
+				m.setStatus(branch+" is already checked out at "+tilde(r.WT.Path), true)
 				return m, nil
 			}
 			exists = true
@@ -427,7 +427,7 @@ func (m Model) createWorktree(branch string) (tea.Model, tea.Cmd) {
 		if !exists {
 			verb = "created branch " + branch
 		}
-		return doneMsg{ok: fmt.Sprintf("%s at %s", verb, path), err: err, refresh: true, focus: branch}
+		return doneMsg{ok: fmt.Sprintf("%s at %s", verb, tilde(path)), err: err, refresh: true, focus: branch}
 	}
 }
 
@@ -448,7 +448,7 @@ func (m Model) askRemoveWorktree() (tea.Model, tea.Cmd) {
 	if r.WT.Prunable {
 		m.confirm = &confirm{
 			title: "Prune stale worktree?",
-			lines: plain(Display(path)+" no longer exists.", "Run `git worktree prune` to forget it?"),
+			lines: plain(Display(tilde(path))+" no longer exists.", "Run `git worktree prune` to forget it?"),
 			yes: func() tea.Cmd {
 				return func() tea.Msg {
 					return doneMsg{ok: "pruned stale worktrees", err: git.PruneWorktrees(root), refresh: true}
@@ -464,7 +464,7 @@ func (m Model) askRemoveWorktree() (tea.Model, tea.Cmd) {
 		title = "Remove worktree AND discard changes?"
 	}
 	lines := func(st *styles) []string {
-		l := []string{Display(path), "Branch " + Display(name) + " is kept."}
+		l := []string{Display(tilde(path)), "Branch " + Display(name) + " is kept."}
 		if force {
 			l = append(l, st.red.Render(fmt.Sprintf("%d uncommitted change(s) will be lost.", dirty)))
 		}
@@ -477,7 +477,7 @@ func (m Model) askRemoveWorktree() (tea.Model, tea.Cmd) {
 	m.confirm = &confirm{title: title, lines: lines, yes: func() tea.Cmd {
 		return func() tea.Msg {
 			err := git.RemoveWorktree(root, path, force)
-			return doneMsg{ok: "removed worktree " + path, err: err, refresh: true}
+			return doneMsg{ok: "removed worktree " + tilde(path), err: err, refresh: true}
 		}
 	}}
 	m.mode = modeConfirm

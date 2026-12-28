@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Creates a throwaway repository with branches and worktrees in assorted states,
 # for trying treetop or recording a demo. Usage: scripts/demo-repo.sh [dir]
+# Prints the repository's path. The demo has no GitHub remote, so bin/gh next to
+# it stands in for the GitHub CLI: put it first on PATH to see pull requests.
 set -euo pipefail
 DIR=${1:-$(mktemp -d)/treetop-demo}
 mkdir -p "$DIR" && cd "$DIR"
@@ -33,4 +35,28 @@ git worktree add -q ../acme-cache spike/cache
 echo "dirty" >> ../acme-login/notes.txt; echo "scratch" > ../acme-login/todo.txt
 git worktree add -q --detach ../acme-bisect main~2
 git worktree add -q -b tmp/gone ../acme-gone main && rm -rf ../acme-gone
-echo "$DIR/acme"
+
+mkdir ../bin && cat > ../bin/gh <<'GH'
+#!/bin/sh
+# Stands in for the GitHub CLI: answers `gh pr list` with made-up pull requests.
+if [ "$1 $2" != "pr list" ]; then
+  echo "not available in the demo" >&2
+  exit 1
+fi
+cat <<'JSON'
+[
+  {"number": 42, "state": "OPEN", "title": "Sign in with OAuth", "headRefName": "feat/login",
+   "statusCheckRollup": [{"conclusion": "SUCCESS"}]},
+  {"number": 41, "state": "MERGED", "title": "Draft the API docs", "headRefName": "docs/api",
+   "statusCheckRollup": [{"conclusion": "SUCCESS"}]},
+  {"number": 40, "state": "OPEN", "title": "Bump dependencies", "headRefName": "chore/deps",
+   "statusCheckRollup": [{"conclusion": "FAILURE"}]},
+  {"number": 39, "state": "MERGED", "title": "Fix a typo in the readme", "headRefName": "fix/typo",
+   "statusCheckRollup": [{"conclusion": "SUCCESS"}]},
+  {"number": 37, "state": "OPEN", "isDraft": true, "title": "Cache lookups in Redis", "headRefName": "spike/cache",
+   "statusCheckRollup": [{"state": "PENDING"}]}
+]
+JSON
+GH
+chmod +x ../bin/gh
+pwd -P

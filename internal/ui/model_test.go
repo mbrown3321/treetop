@@ -531,6 +531,42 @@ func TestNewWorktree(t *testing.T) {
 	}
 }
 
+func TestWorktreePathsInMessagesAreShort(t *testing.T) {
+	f := newFixture(t)
+	t.Setenv("HOME", f.dir)
+	t.Setenv("USERPROFILE", f.dir) // Windows
+	h := start(t, f.main, nil)
+	path := "~" + string(filepath.Separator) + "repo-feat-new"
+
+	h.press("n")
+	h.typeText("feat/new")
+	h.press("enter")
+	h.wantStatus("created branch feat/new at "+path, false)
+
+	h.press("n")
+	h.typeText("feat/new")
+	h.press("enter")
+	h.wantStatus("already checked out at "+path, true)
+
+	h.selectRow("feat/new")
+	h.press("d")
+	h.wantView("Remove worktree?", path)
+	h.press("y")
+	h.wantStatus("removed worktree "+path, false)
+
+	// A worktree whose folder is gone.
+	h.press("n")
+	h.typeText("feat/new")
+	h.press("enter")
+	if err := os.RemoveAll(filepath.Join(f.dir, "repo-feat-new")); err != nil {
+		t.Fatal(err)
+	}
+	h.press("r")
+	h.selectRow("feat/new")
+	h.press("d")
+	h.wantView(path + " no longer exists.")
+}
+
 func TestPrune(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

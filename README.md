@@ -4,23 +4,7 @@
 in a repository — ahead/behind its upstream, dirty or clean, last commit, and its
 pull request with CI status — plus the actions you reach for every day.
 
-```
- treetop  acme  default main  8 branches · 5 worktrees                          ● gh
-───────────────────────────────────────────────────────────────────────────────────────
-  BRANCH               WORKTREE     ↑↓     STATE   AGE  LAST COMMIT          PR
-▸ main *               acme         =      clean   2h   fix ci cache         —
-  feat/login           acme-login   ↑2     ●2 mod  5m   login tests          #42 open ✓
-  spike/cache          acme-cache   ↓1     clean   2w   try redis            #37 draft
-  (detached 1564f7a)   acme-bisect         clean   2w   add readme           —
-  docs/api             —            local  —       1d   draft api docs       —
-  fix/typo             —            local  —       3d   typo in readme       #39 merged
-  old/experiment       —            gone   —       3mo  wip                  —
-───────────────────────────────────────────────────────────────────────────────────────
-path     ~/code/acme  (main worktree)
-upstream origin/main
-commit   7bb88df fix ci cache — Demo, 2h ago
-↑↓ move · / filter · enter cd · e edit · n new · d rm wt · D del branch · p prune · o PR
-```
+![treetop on a demo repository: moving through the branches, filtering them, creating a worktree, pruning merged branches and showing the help](docs/demo.gif)
 
 ## Install
 
@@ -89,12 +73,16 @@ treetop never deletes anything without a confirmation in the UI, and never force
 
 ```bash
 scripts/demo-repo.sh /tmp/treetop-demo
-cd /tmp/treetop-demo/acme && treetop
+cd /tmp/treetop-demo/acme && PATH="/tmp/treetop-demo/bin:$PATH" treetop
 ```
 
 The script builds a throwaway repository with a local "remote" and branches in
 every state: ahead, behind, gone, merged, dirty worktree, detached worktree and a
-stale worktree. `docs/demo.tape` records the README GIF with [VHS](https://github.com/charmbracelet/vhs).
+stale worktree. The demo has no GitHub remote, so `bin/gh` stands in for the GitHub
+CLI with made-up pull requests. Without the `PATH` part, the PR column stays empty.
+
+`vhs docs/demo.tape` records the GIF above with
+[VHS](https://github.com/charmbracelet/vhs) 2.0 or later.
 
 ## How it works
 
