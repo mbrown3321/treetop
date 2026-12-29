@@ -12,6 +12,12 @@ Requires git. The [GitHub CLI](https://cli.github.com) (`gh`) is
 optional: with it, treetop shows pull request status; without it, the PR column
 stays empty.
 
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
+```bash
+brew install mbrown3321/tap/treetop
+```
+
 With Go 1.26+:
 
 ```bash
@@ -103,7 +109,6 @@ make check   # gofmt, go vet, go test -race, build (same as CI)
 - Stash count, CI check details, live refresh on file changes
 - Config file: colors, sort order, hidden branches, worktree location template
 - Multi-repo mode
-- Homebrew tap
 
 ## License
 

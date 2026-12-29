@@ -24,12 +24,12 @@ Worktrees make parallel work easy and cleanup hard: branches pile up, worktrees 
 
 ### Releases
 
-The user pushes release tags; agents never create or push them. A `v*` tag runs `.github/workflows/release.yml`, which checks, builds and publishes with GoReleaser (`.goreleaser.yaml`). Commit subjects become the changelog.
+The user pushes release tags; agents never create or push them. A `v*` tag runs `.github/workflows/release.yml`, which checks, builds and publishes with GoReleaser (`.goreleaser.yaml`). Commit subjects become the changelog. A full release also updates the cask in `mbrown3321/homebrew-tap`, with a fine-grained token (Contents: read and write, that repository only) that the user keeps in the `HOMEBREW_TAP_TOKEN` secret. Without a working one, no release is published, pre-releases included.
 
 1. Check that `main` is pushed and CI passed. After changing `.goreleaser.yaml` or anything platform-specific, dry-run it: `goreleaser release --snapshot --clean` (writes to `dist/`, publishes nothing).
 2. Tag it with a semantic version: `git tag -a v0.1.0 -m v0.1.0`. A suffix like `v0.2.0-rc.1` makes a pre-release.
 3. Push the tag: `git push origin v0.1.0`.
-4. Check the Release run and that a downloaded binary's `treetop --version` reports the tag. If the run fails, fix it on `main` and tag the next patch version: the Go module proxy may already have cached the old tag, so never move one.
+4. Check the Release run and that a downloaded binary's `treetop --version` reports the tag. For a full release, also check `brew install mbrown3321/tap/treetop`. If the run fails, fix it on `main` and tag the next patch version: the Go module proxy may already have cached the old tag, so never move one.
 
 ### Hooks (`.claude/settings.json`)
 

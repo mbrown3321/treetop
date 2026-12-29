@@ -31,6 +31,15 @@ jobs:
     permissions:
       contents: write # create the GitHub release
     steps:
+      # GoReleaser updates the tap last, so a token that is missing, expired or
+      # read-only would only show once the release is out. Reading a public
+      # repository proves nothing, so this stores a blob that no commit refers to.
+      # Pre-releases don't use the token, but give early warning of a bad one.
+      - name: Check the Homebrew tap token
+        run: gh api repos/mbrown3321/homebrew-tap/git/blobs -f content=token-check --silent
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the changelog needs history back to the previous tag
@@ -58,5 +67,6 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           # Otherwise v1.0.0 on the same commit as v1.0.0-rc.1 rebuilds the rc.
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}

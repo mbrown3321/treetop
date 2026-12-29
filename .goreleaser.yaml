@@ -31,3 +31,22 @@ changelog:
 release:
   # v1.0.0-rc.1 becomes a pre-release instead of "latest".
   prerelease: auto
+
+# brew install mbrown3321/tap/treetop
+homebrew_casks:
+  - homepage: https://github.com/mbrown3321/treetop
+    description: Dashboard for git worktrees and branches
+    repository:
+      owner: mbrown3321
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    # Pre-releases stay out of the tap.
+    skip_upload: auto
+    hooks:
+      post:
+        # Homebrew quarantines what it downloads, and macOS won't open a
+        # quarantined binary that isn't signed.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/treetop"]
+          end
